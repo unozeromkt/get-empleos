@@ -15,6 +15,7 @@ const sora = Sora({
 });
 
 export const metadata: Metadata = {
+  metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL ?? "https://getempleos.co"),
   title: "GetEmpleos — Portal de Empleo | Get Company",
   description:
     "Encuentra las mejores oportunidades laborales con Get Company, empresa colombiana líder en gestión humana y servicios temporales.",

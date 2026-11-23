@@ -7,7 +7,6 @@ import { Eye, EyeOff, Briefcase, UserPlus, CheckCircle2, Building2, User } from 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { createClient } from "@/lib/supabase/client";
-import { setUserRoleAction } from "@/lib/actions/auth";
 
 type AccountType = "candidate" | "company";
 
@@ -73,11 +72,7 @@ export default function RegisterPage() {
         return;
       }
 
-      // Setear app_metadata.role vía Admin API (necesario para que el middleware
-      // pueda leer el rol desde el JWT sin queries extra a la DB)
-      if (accountType === "company") {
-        await setUserRoleAction(data.user.id, "company");
-      }
+      // La base asigna y sincroniza el rol permitido al crear el perfil.
 
       // Con confirmación de email activa: mostrar pantalla de éxito
       if (data.user && !data.session) {

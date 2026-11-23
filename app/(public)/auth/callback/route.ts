@@ -1,11 +1,12 @@
 import { createServerClient } from "@supabase/ssr";
 import { cookies } from "next/headers";
 import { NextRequest, NextResponse } from "next/server";
+import { safeRedirectPath } from "@/lib/auth/redirect";
 
 export async function GET(request: NextRequest) {
   const requestUrl = new URL(request.url);
   const code = requestUrl.searchParams.get("code");
-  const next = requestUrl.searchParams.get("next") ?? "/dashboard";
+  const next = safeRedirectPath(requestUrl.searchParams.get("next"));
 
   if (code) {
     const cookieStore = cookies();
@@ -56,7 +57,9 @@ export async function GET(request: NextRequest) {
 
       // Redirigir según rol
       let redirectPath: string;
-      if (role === "admin") {
+      if (next === "/auth/reset-password") {
+        redirectPath = next;
+      } else if (role === "admin") {
         redirectPath = "/admin";
       } else if (role === "company") {
         // Si la empresa ya tiene perfil de empresa, ir al panel; si no, al onboarding

@@ -31,14 +31,14 @@ export async function middleware(request: NextRequest) {
   } = await supabase.auth.getUser();
 
   const pathname = request.nextUrl.pathname;
-  const role = user?.app_metadata?.role as string | undefined;
+  const role = (user?.app_metadata?.role as string | undefined) ?? "candidate";
 
   const isCandidateRoute = pathname.startsWith("/dashboard") ||
     pathname.startsWith("/profile") ||
     pathname.startsWith("/applications");
   const isAdminRoute   = pathname.startsWith("/admin");
   const isCompanyRoute = pathname.startsWith("/empresa");
-  const isAuthRoute    = pathname.startsWith("/auth");
+  const isAuthRoute = pathname === "/auth/login" || pathname === "/auth/register";
 
   // Sin sesión → redirigir a login con returnTo
   if (!user && (isCandidateRoute || isAdminRoute || isCompanyRoute)) {

@@ -7,6 +7,7 @@ import { Eye, EyeOff, Briefcase, LogIn } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { createClient } from "@/lib/supabase/client";
+import { safeRedirectPath } from "@/lib/auth/redirect";
 
 export default function LoginPage() {
   return (
@@ -19,7 +20,7 @@ export default function LoginPage() {
 function LoginForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const redirectTo = searchParams.get("redirectTo") ?? "";
+  const redirectTo = safeRedirectPath(searchParams.get("redirectTo"), "");
   const oauthError = searchParams.get("error");
 
   const [email, setEmail] = useState("");
@@ -62,6 +63,8 @@ function LoginForm() {
       router.push(redirectTo);
     } else if (role === "admin") {
       router.push("/admin");
+    } else if (role === "company") {
+      router.push("/empresa");
     } else {
       router.push("/dashboard");
     }

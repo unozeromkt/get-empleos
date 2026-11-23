@@ -4,7 +4,7 @@ import ApplicationReceived from "@/emails/ApplicationReceived";
 import StatusChanged from "@/emails/StatusChanged";
 
 const FROM = process.env.RESEND_FROM_EMAIL ?? "empleos@getcompany.co";
-const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3000";
+const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL ?? "https://getempleos.co";
 
 // ─── Email: Postulación recibida ──────────────────────────────────────────────
 

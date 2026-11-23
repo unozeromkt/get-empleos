@@ -21,7 +21,7 @@ export default function ForgotPasswordPage() {
     try {
       const supabase = createClient();
       const { error: resetError } = await supabase.auth.resetPasswordForEmail(email, {
-        redirectTo: `${window.location.origin}/auth/reset-password`,
+        redirectTo: `${window.location.origin}/auth/callback?next=/auth/reset-password`,
       });
 
       if (resetError) {
@@ -84,16 +84,19 @@ export default function ForgotPasswordPage() {
         <div className="bg-white rounded-2xl p-8 border border-gray-100 shadow-sm">
           <form onSubmit={handleSubmit} className="space-y-5">
             {error && (
-              <div className="bg-red-50 border border-red-200 rounded-xl px-4 py-3 text-sm text-red-600">
+              <div id="recovery-error" role="alert" className="bg-red-50 border border-red-200 rounded-xl px-4 py-3 text-sm text-red-600">
                 {error}
               </div>
             )}
 
             <div>
-              <label className="block text-sm font-medium text-brand-navy mb-1.5">
+              <label htmlFor="recovery-email" className="block text-sm font-medium text-brand-navy mb-1.5">
                 Correo electrónico
               </label>
               <Input
+                id="recovery-email"
+                name="email"
+                aria-describedby={error ? "recovery-error" : undefined}
                 type="email"
                 required
                 value={email}
