@@ -96,7 +96,11 @@ export async function submitPublicCVAction(formData: FormData): Promise<PublicCv
   const { error: uploadError } = await admin.storage
     .from("cvs")
     .upload(storagePath, buffer, { contentType: file.type, upsert: false });
-  if (uploadError) return { error: "No se pudo subir el archivo. Inténtalo de nuevo." };
+  if (uploadError) {
+    // Storage explains the cause (MIME type, size, bucket); keep it in the runtime logs.
+    console.error("public CV upload failed", { message: uploadError.message, type: file.type, size: file.size });
+    return { error: "No se pudo subir el archivo. Inténtalo de nuevo." };
+  }
 
   const { data: doc, error: docError } = await admin
     .from("candidate_documents")
