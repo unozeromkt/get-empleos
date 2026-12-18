@@ -123,18 +123,25 @@ export async function handleExtractCandidateProfile(
     if (version) {
       const { data: jobCandidates } = await supabase
         .from("job_candidates")
-        .select("id")
+        .select("id, source, email, display_name")
         .eq("document_id", doc.id);
 
       for (const jc of jobCandidates ?? []) {
+        // En el enlace público el email lo escribió la persona y es su
+        // contacto verificado por ella misma: el del CV no lo reemplaza.
+        const isPublicLink = jc.source === "public_link";
         await supabase
           .from("job_candidates")
           .update({
             profile_version_id: version.id,
             // Nombre y contacto salen del CV: sirven para contactar a la
             // persona, nunca para puntuarla (spec §29)
-            display_name: finalProfile.contact.full_name?.slice(0, 200) ?? null,
-            email: finalProfile.contact.email?.slice(0, 200) ?? null,
+            display_name:
+              finalProfile.contact.full_name?.slice(0, 200) ??
+              (isPublicLink ? (jc.display_name as string | null) : null),
+            email: isPublicLink
+              ? (jc.email as string)
+              : (finalProfile.contact.email?.slice(0, 200) ?? null),
             phone: finalProfile.contact.phone?.slice(0, 50) ?? null,
           })
           .eq("id", jc.id);

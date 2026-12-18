@@ -32,7 +32,7 @@ async function requireAdmin() {
 export interface ScreeningRow {
   id: string;
   systemRef: number;
-  source: "application" | "admin_upload";
+  source: "application" | "admin_upload" | "public_link";
   displayName: string;
   email: string | null;
   phone: string | null;
@@ -147,7 +147,7 @@ export async function listJobCandidatesAction(jobId: string): Promise<ScreeningR
     return {
       id: row.id as string,
       systemRef: row.system_ref as number,
-      source: row.source as "application" | "admin_upload",
+      source: row.source as ScreeningRow["source"],
       // Nombre y contacto son para operar, nunca para rankear (spec §29)
       displayName: (profile?.full_name as string) ?? (row.display_name as string) ?? "Sin nombre",
       email: (profile?.email as string) ?? (row.email as string) ?? null,
@@ -441,7 +441,8 @@ export async function deleteJobCandidateAction(jobCandidateId: string, jobId: st
 
   const admin = createAdminClient();
   const documentId = jc.document_id as string | null;
-  const isAdminUpload = jc.source === "admin_upload";
+  // El CV enviado por enlace público también existe solo para esta oferta.
+  const isAdminUpload = jc.source === "admin_upload" || jc.source === "public_link";
 
   // Un trabajo encolado sobre algo que va a dejar de existir solo produce
   // reintentos fallidos y ruido en la cola.

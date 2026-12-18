@@ -318,6 +318,11 @@ function CandidateCard({
                   CV cargado
                 </span>
               )}
+              {row.source === "public_link" && (
+                <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-brand-cyan/10 text-cyan-800 border border-brand-cyan/30">
+                  Enlace público
+                </span>
+              )}
             </div>
 
             {row.match && (
@@ -406,7 +411,7 @@ function CandidateCard({
               }}
               className="p-2 rounded-lg text-gray-400 hover:text-red-600 hover:bg-red-50 transition-colors disabled:opacity-50"
               title={
-                row.source === "admin_upload"
+                row.source !== "application"
                   ? "Eliminar esta hoja de vida"
                   : "Eliminar esta postulación"
               }
@@ -432,7 +437,7 @@ function CandidateCard({
         {confirmingDelete && (
           <div className="mt-3 rounded-xl border border-red-200 bg-red-50 px-3 py-2.5">
             <p className="text-xs text-red-800 leading-snug">
-              {row.source === "admin_upload" ? (
+              {row.source !== "application" ? (
                 <>
                   Se eliminará la hoja de vida de{" "}
                   <span className="font-semibold">{row.displayName}</span> de esta oferta, de la

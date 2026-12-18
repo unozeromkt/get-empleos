@@ -235,7 +235,17 @@ export default async function JobDetailPage({
                         <ArrowRight className="w-4 h-4 ml-2" />
                       </Button>
                     </Link>
-                    {!user && (
+                    {!user && job.current_profile_version_id && (
+                      <Link href={`/jobs/${job.slug}/enviar-cv`} className="block mt-3">
+                        <Button
+                          variant="outline"
+                          className="w-full h-auto min-h-10 whitespace-normal py-2 border-brand-blue text-brand-blue hover:bg-brand-blue/5 font-semibold"
+                        >
+                          Enviar mi hoja de vida sin registrarme
+                        </Button>
+                      </Link>
+                    )}
+                    {!user && !job.current_profile_version_id && (
                       <p className="text-xs text-gray-400 text-center mt-3">
                         Necesitas una cuenta para postularte
                       </p>
