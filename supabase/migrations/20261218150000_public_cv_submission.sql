@@ -2,7 +2,23 @@
 -- desde el enlace público de una oferta creada con IA. Todo el registro lo hace
 -- el servidor con service_role; el público no recibe permisos nuevos.
 
--- Nuevo origen 'public_link'
+-- Nuevo origen 'public_link'. El CHECK original de la migración 015 no tiene
+-- nombre explícito: se busca por su definición para no depender del nombre
+-- que le asignó Postgres.
+do $$
+declare
+  constraint_name text;
+begin
+  for constraint_name in
+    select c.conname from pg_constraint c
+    where c.conrelid = 'public.job_candidates'::regclass
+      and c.contype = 'c'
+      and pg_get_constraintdef(c.oid) ilike '%source%admin_upload%'
+      and c.conname <> 'job_candidates_source_ref'
+  loop
+    execute format('alter table public.job_candidates drop constraint %I', constraint_name);
+  end loop;
+end $$;
 alter table public.job_candidates drop constraint if exists job_candidates_source_check;
 alter table public.job_candidates add constraint job_candidates_source_check
   check (source in ('application', 'admin_upload', 'public_link'));
