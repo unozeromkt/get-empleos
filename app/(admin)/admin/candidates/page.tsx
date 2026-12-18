@@ -2,7 +2,14 @@ import Link from "next/link";
 import Image from "next/image";
 import { redirect } from "next/navigation";
 import { Eye, CheckCircle2, XCircle, FileText, AlertTriangle, Clock, Search } from "lucide-react";
+import { CandidateFilters } from "@/components/admin/CandidateFilters";
 import { CVDownloadButton } from "@/components/admin/CVDownloadButton";
+import {
+  applyDirectoryFilters,
+  hasActiveFilters,
+  isProfessional,
+  parseDirectoryFilters,
+} from "@/lib/directory/filters";
 import { createClient } from "@/lib/supabase/server";
 import { formatDate } from "@/lib/utils/date";
 
@@ -51,10 +58,22 @@ interface DirectoryRow {
   job_id: string | null;
   job_candidate_id: string | null;
   applications: number;
+  city_key: string | null;
+  gender: string | null;
+  age: number | null;
+  education_level: string | null;
 }
 
 interface Props {
-  searchParams: { tier?: string; page?: string; q?: string };
+  searchParams: {
+    tier?: string;
+    page?: string;
+    q?: string;
+    city?: string;
+    gender?: string;
+    age?: string;
+    level?: string;
+  };
 }
 
 export default async function AdminCandidatesPage({ searchParams }: Props) {
@@ -69,6 +88,8 @@ export default async function AdminCandidatesPage({ searchParams }: Props) {
   const tier = searchParams.tier ?? "";
   const q = (searchParams.q ?? "").trim();
   const page = Math.max(1, Number(searchParams.page) || 1);
+  const filters = parseDirectoryFilters(searchParams);
+  const filtering = hasActiveFilters(filters);
   const from = (page - 1) * PAGE_SIZE;
 
   // Una sola consulta paginada. `count: exact` viaja en la cabecera
@@ -81,8 +102,16 @@ export default async function AdminCandidatesPage({ searchParams }: Props) {
 
   if (tier) query = query.eq("tier", tier);
   if (q) query = query.ilike("name", `%${q}%`);
+  query = applyDirectoryFilters(query, filters);
 
-  const { data, count, error } = await query;
+  const [{ data, count, error }, { data: cityRows }] = await Promise.all([
+    query,
+    supabase.rpc("candidate_directory_cities"),
+  ]);
+
+  const cities = ((cityRows ?? []) as Array<{ city_key: string; label: string; total: number }>).map(
+    (c) => ({ value: c.city_key, label: c.label, total: Number(c.total) })
+  );
   const rows = (data ?? []) as unknown as DirectoryRow[];
   const total = count ?? 0;
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
@@ -92,6 +121,7 @@ export default async function AdminCandidatesPage({ searchParams }: Props) {
     let c = supabase.from("candidate_directory").select("*", { count: "exact", head: true });
     if (t) c = c.eq("tier", t);
     if (q) c = c.ilike("name", `%${q}%`);
+    c = applyDirectoryFilters(c, filters);
     const { count: n } = await c;
     return n ?? 0;
   };
@@ -104,9 +134,12 @@ export default async function AdminCandidatesPage({ searchParams }: Props) {
 
   const qs = (over: Record<string, string | number | undefined>) => {
     const p = new URLSearchParams();
-    const merged = { tier, q, page, ...over };
+    const merged = { tier, q, page, ...filters, ...over };
     if (merged.tier) p.set("tier", String(merged.tier));
     if (merged.q) p.set("q", String(merged.q));
+    for (const key of ["city", "gender", "age", "level"] as const) {
+      if (merged[key]) p.set(key, String(merged[key]));
+    }
     if (merged.page && Number(merged.page) > 1) p.set("page", String(merged.page));
     const s = p.toString();
     return s ? `?${s}` : "?";
@@ -120,6 +153,7 @@ export default async function AdminCandidatesPage({ searchParams }: Props) {
           {totalAll} {totalAll === 1 ? "persona" : "personas"} · {totalRegistered} con cuenta ·{" "}
           {totalCv} solo hoja de vida
           {q && <span className="text-brand-blue"> · filtrando por “{q}”</span>}
+          {filtering && <span className="text-brand-blue"> · con filtros</span>}
         </p>
       </div>
 
@@ -143,6 +177,9 @@ export default async function AdminCandidatesPage({ searchParams }: Props) {
         {/* GET simple: mantiene la página como server component */}
         <form method="get" className="relative min-w-[220px] max-w-xs flex-1">
           {tier && <input type="hidden" name="tier" value={tier} />}
+          {(["city", "gender", "age", "level"] as const).map((key) =>
+            filters[key] ? <input key={key} type="hidden" name={key} value={filters[key]} /> : null
+          )}
           <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
           <input
             name="q"
@@ -151,6 +188,14 @@ export default async function AdminCandidatesPage({ searchParams }: Props) {
             className="w-full pl-9 pr-3 py-2 rounded-xl border border-gray-300 text-sm text-brand-navy placeholder:text-gray-400 focus:border-brand-blue focus:outline-none"
           />
         </form>
+      </div>
+
+      <div className="space-y-1.5">
+        <CandidateFilters cities={cities} />
+        <p className="text-xs text-gray-400">
+          Edad y género son datos declarados por la persona en su perfil o en su hoja de vida; nunca
+          se deducen. Solo organizan este listado: no influyen en el puntaje ni en el buscador.
+        </p>
       </div>
 
       {error && (
@@ -221,6 +266,9 @@ export default async function AdminCandidatesPage({ searchParams }: Props) {
                       <p className="text-xs text-gray-400">
                         {row.years != null ? `${row.years} años exp.` : "Experiencia sin determinar"}
                         {row.city && ` · ${row.city}`}
+                        {row.age != null && ` · ${row.age} años`}
+                        {isProfessional(row.education_level) === true && " · Profesional"}
+                        {isProfessional(row.education_level) === false && " · No profesional"}
                       </p>
                     </td>
 
@@ -269,7 +317,9 @@ export default async function AdminCandidatesPage({ searchParams }: Props) {
               {rows.length === 0 && (
                 <tr>
                   <td colSpan={6} className="px-5 py-10 text-center text-gray-400 text-sm">
-                    {q ? `Ningún resultado para “${q}”.` : "No hay hojas de vida en esta vista todavía."}
+                    {q || filtering
+                      ? "Ninguna hoja de vida coincide con la búsqueda y los filtros."
+                      : "No hay hojas de vida en esta vista todavía."}
                   </td>
                 </tr>
               )}

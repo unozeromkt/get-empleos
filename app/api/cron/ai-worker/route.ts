@@ -3,6 +3,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { aiConfig } from "@/lib/ai/config";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { dispatchPendingRuns, isOverDailyBudget } from "@/lib/queue/dispatch";
+import { extractPendingDirectoryAttributes } from "@/lib/directory/attributes";
 import { embedPendingProfiles } from "@/lib/search/semantic";
 
 /**
@@ -23,6 +24,9 @@ export const maxDuration = 60;
  * timeout de 15 s). Sin margen, quedan para el minuto siguiente.
  */
 const EMBEDDING_SWEEP_DEADLINE_MS = 35_000;
+
+/** Atributos del listado: llamadas cortas (timeout 20 s), en paralelo. */
+const ATTRIBUTES_SWEEP_DEADLINE_MS = 25_000;
 
 function isAuthorized(request: NextRequest): boolean {
   const secret = process.env.CRON_SECRET;
@@ -49,12 +53,20 @@ async function runWorker(request: NextRequest) {
 
   // Vectoriza hojas de vida nuevas o actualizadas para la búsqueda por
   // significado. Va después de la cola para no competir con la extracción.
+  const overBudget = await isOverDailyBudget(supabase);
+
+  // Edad, género y nivel declarados en CV sin cuenta, para los filtros del listado
+  let attributes = null;
+  if (!overBudget && Date.now() - startedAt < ATTRIBUTES_SWEEP_DEADLINE_MS) {
+    attributes = await extractPendingDirectoryAttributes(supabase);
+  }
+
   let embeddings = null;
-  if (Date.now() - startedAt < EMBEDDING_SWEEP_DEADLINE_MS && !(await isOverDailyBudget(supabase))) {
+  if (!overBudget && Date.now() - startedAt < EMBEDDING_SWEEP_DEADLINE_MS) {
     embeddings = await embedPendingProfiles(supabase);
   }
 
-  return NextResponse.json({ ...summary, embeddings });
+  return NextResponse.json({ ...summary, attributes, embeddings });
 }
 
 export async function POST(request: NextRequest) {

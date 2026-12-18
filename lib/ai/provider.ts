@@ -1,4 +1,5 @@
 import type { CandidateProfile } from "@/lib/ai/schemas/candidate-profile";
+import type { DirectoryAttributes } from "@/lib/ai/schemas/directory-attributes";
 import type { JobImprovement } from "@/lib/ai/schemas/job-improvement";
 import type { JobProfile } from "@/lib/ai/schemas/job-profile";
 import type { MatchAdjudicationResponse } from "@/lib/ai/schemas/match-adjudication";
@@ -119,4 +120,13 @@ export interface AIEmbeddingResult {
 export interface AIEmbeddingProvider {
   readonly name: string;
   embedTexts(texts: string[]): Promise<AIEmbeddingResult>;
+}
+
+/**
+ * Datos declarados para organizar el listado de candidatos. Fuera del perfil
+ * canónico: nunca llegan al motor de puntaje ni al buscador (spec §29).
+ */
+export interface AIDirectoryAttributesProvider {
+  readonly name: string;
+  extractDirectoryAttributes(wrappedDocument: string): Promise<AIExtractionResult<DirectoryAttributes>>;
 }

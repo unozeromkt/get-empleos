@@ -56,15 +56,22 @@ export async function isOverDailyBudget(supabase: SupabaseClient): Promise<boole
   const since = new Date();
   since.setUTCHours(0, 0, 0, 0);
 
-  const { data } = await supabase
-    .from("ai_processing_runs")
-    .select("cost_usd")
-    .gte("created_at", since.toISOString())
-    .not("cost_usd", "is", null);
+  const [{ data }, { data: attributes }] = await Promise.all([
+    supabase
+      .from("ai_processing_runs")
+      .select("cost_usd")
+      .gte("created_at", since.toISOString())
+      .not("cost_usd", "is", null),
+    // Las extracciones del listado de candidatos no pasan por la cola
+    supabase
+      .from("candidate_document_attributes")
+      .select("cost_usd")
+      .gte("extracted_at", since.toISOString())
+      .not("cost_usd", "is", null),
+  ]);
 
-  if (!data) return false;
-
-  const total = data.reduce((sum, row) => sum + Number(row.cost_usd ?? 0), 0);
+  const rows = [...(data ?? []), ...(attributes ?? [])];
+  const total = rows.reduce((sum, row) => sum + Number(row.cost_usd ?? 0), 0);
   return total >= aiConfig.dailyCostLimitUsd;
 }
 

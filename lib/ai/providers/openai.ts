@@ -6,6 +6,7 @@ import { aiConfig, EXTRACTOR_VERSION } from "@/lib/ai/config";
 import {
   AIExtractionError,
   type AIProfileExtractionProvider,
+  type AIDirectoryAttributesProvider,
   type AIEmbeddingProvider,
   type AIEmbeddingResult,
   type AIExtractionResult,
@@ -13,6 +14,15 @@ import {
   type AISemanticMatchProvider,
   type AITalentQueryProvider,
 } from "@/lib/ai/provider";
+import {
+  directoryAttributesSchema,
+  type DirectoryAttributes,
+} from "@/lib/ai/schemas/directory-attributes";
+import {
+  DIRECTORY_ATTRIBUTES_PROMPT_VERSION,
+  DIRECTORY_ATTRIBUTES_SYSTEM_PROMPT,
+  buildDirectoryAttributesUserPrompt,
+} from "@/lib/ai/prompts/directory-attributes";
 import {
   jobImprovementSchema,
   type JobImprovement,
@@ -168,7 +178,8 @@ async function extractStructured<T>(
   schemaName: string,
   systemPrompt: string,
   userPrompt: string,
-  promptVersion: string
+  promptVersion: string,
+  options: { timeoutMs?: number } = {}
 ): Promise<AIExtractionResult<T>> {
   if (!aiConfig.enabled) {
     throw new AIExtractionError("AI_DISABLED", "El módulo de IA está deshabilitado.", false);
@@ -187,7 +198,7 @@ async function extractStructured<T>(
       // Structured Outputs en modo strict: el modelo no puede devolver algo
       // que no valide contra el schema
       response_format: zodResponseFormat(schema, schemaName),
-    });
+    }, options.timeoutMs ? { timeout: options.timeoutMs } : undefined);
 
     const message = completion.choices[0]?.message;
 
@@ -272,10 +283,26 @@ export const openAIProvider: AIProfileExtractionProvider &
   AITalentQueryProvider &
   AIJobImprovementProvider &
   AISemanticMatchProvider &
-  AIEmbeddingProvider = {
+  AIEmbeddingProvider &
+  AIDirectoryAttributesProvider = {
   name: "openai",
 
   embedTexts,
+
+  async extractDirectoryAttributes(
+    wrappedDocument: string
+  ): Promise<AIExtractionResult<DirectoryAttributes>> {
+    // Salida de unas decenas de tokens: si tarda más de 20 s algo va mal, y el
+    // worker comparte la invocación con la extracción de perfiles
+    return extractStructured(
+      directoryAttributesSchema,
+      "directory_attributes",
+      DIRECTORY_ATTRIBUTES_SYSTEM_PROMPT,
+      buildDirectoryAttributesUserPrompt(wrappedDocument),
+      DIRECTORY_ATTRIBUTES_PROMPT_VERSION,
+      { timeoutMs: 20_000 }
+    );
+  },
 
   async extractJobProfile(
     wrappedDocument: string,
