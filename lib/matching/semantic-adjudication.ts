@@ -1,178 +1,229 @@
 import type { MatchAdjudicationResponse } from "@/lib/ai/schemas/match-adjudication";
-import { normalizeText } from "@/lib/matching/normalize/skill-normalizer";
+import { sanitizeDocumentText } from "@/lib/ai/sanitize";
 import type {
   CandidateEvidence,
-  JobRequirements,
+  JobSkillRequirement,
   MatchResult,
   RequirementResult,
   SemanticAdjudication,
 } from "@/lib/matching/types";
 
-const MAX_REQUIREMENTS = 6;
-const MAX_EVIDENCE_ITEMS = 60;
+const BATCH_SIZE = 6;
 const MIN_CONFIDENCE = 0.7;
+const REDACTED = "[dato omitido]";
 
-export interface SemanticAdjudicationRequest {
-  requirements: Array<{
-    requirement_type: "skill" | "experience" | "responsibility";
-    requirement_text: string;
-    current_status: RequirementResult["status"];
-    current_score: number;
-  }>;
-  candidate_evidence: string[];
-  role_evidence: string[];
-  responsibility_evidence: string[];
+export function skillReviewKey(skill: JobSkillRequirement) {
+  return JSON.stringify([
+    skill.rawName,
+    skill.importance,
+    skill.category,
+    skill.minimumYears,
+    skill.proficiency ?? null,
+  ]);
 }
 
-/**
- * Selecciona solo los casos que el motor no pudo resolver bien. No se envían
- * datos de contacto ni competencias conductuales a esta segunda opinión.
- */
-export function buildSemanticAdjudicationRequest(
-  job: JobRequirements,
+interface ReviewRequirement {
+  id: string;
+  requirement_type: SemanticAdjudication["type"];
+  requirement_text: string;
+  minimum_years?: number | null;
+  proficiency?: string | null;
+  category?: JobSkillRequirement["category"];
+}
+
+export interface ReviewBatch {
+  requirements: ReviewRequirement[];
+  cv_excerpt?: string;
+  role_evidence?: string[];
+  responsibility_evidence?: string[];
+}
+
+/** Se excluyen los identificadores conocidos antes de fragmentar el texto profesional. */
+export function prepareResumeText(original: string, privateValues: Array<string | null>) {
+  let text = sanitizeDocumentText(original, original.normalize("NFKC").length).text;
+  for (const value of privateValues) {
+    const literal = value?.trim();
+    if (!literal) continue;
+    const escaped = literal.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    text = text.replace(new RegExp(`(?<![\\p{L}\\p{N}])${escaped}(?![\\p{L}\\p{N}])`, "giu"), REDACTED);
+  }
+  return text
+    .replace(/[\w.+-]+@[\w.-]+\.[a-z]{2,}/gi, REDACTED)
+    .replace(/(?:https?:\/\/|www\.)\S+/gi, REDACTED)
+    .replace(/(?:\+\d{1,3}[ .-]?)?\b\d{3}[ .-]?\d{3}[ .-]?\d{4}\b/g, REDACTED)
+    // Los PDF pueden aplanar un encabezado y toda la trayectoria en una
+    // sola línea. Solo se elimina el valor del campo, nunca el resto del CV.
+    .replace(/\bedad\s*:\s*\d{1,3}(?:\s+años)?/gi, REDACTED)
+    .replace(/\b(?:sexo|género|estado civil|nacionalidad|religión)\s*:\s*[a-záéíóúüñ-]+/gi, REDACTED)
+    .replace(/\b(?:fecha de nacimiento|cédula)\s*:\s*[\d./-]+/gi, REDACTED)
+    .replace(/(?:^|\n)[ \t]*dirección\s*:[^\n]{1,100}(?=\n|$)/gi, "\n" + REDACTED)
+    .trim();
+}
+
+export function pendingSkillRequirements(result: MatchResult): ReviewRequirement[] {
+  const pending = new Map<string, ReviewRequirement>();
+  for (const row of result.requirements) {
+    if (!row.skill || row.status === "matched") continue;
+    const id = skillReviewKey(row.skill);
+    pending.set(id, {
+      id,
+      requirement_type: "skill",
+      requirement_text: row.requirementText,
+      category: row.skill.category,
+      minimum_years: row.skill.minimumYears,
+      proficiency: row.skill.proficiency,
+    });
+  }
+  return Array.from(pending.values());
+}
+
+/** Cada lote de habilidades ve cada fragmento, con solapamiento en los cortes. */
+export function buildReviewBatches(
+  pending: ReviewRequirement[],
+  text: string,
+  maxChars: number,
   candidate: CandidateEvidence,
   result: MatchResult
-): SemanticAdjudicationRequest | null {
-  const transferable = new Set(
-    job.skills
-      .filter((skill) => skill.category === "transferable")
-      .map((skill) => normalizeText(skill.rawName))
-  );
+): ReviewBatch[] {
+  const batches: ReviewBatch[] = [];
+  const size = Math.max(1, Math.floor(maxChars));
+  const overlap = Math.min(1000, Math.floor(size / 2));
+  for (let offset = 0; pending.length && offset < text.length; offset += size - overlap) {
+    const excerpt = text.slice(offset, offset + size);
+    for (let index = 0; index < pending.length; index += BATCH_SIZE) {
+      batches.push({ requirements: pending.slice(index, index + BATCH_SIZE), cv_excerpt: excerpt });
+    }
+    if (offset + size >= text.length) break;
+  }
 
-  const requirements = result.requirements
+  // Cargos y funciones conservan su revisión separada con evidencia laboral del perfil.
+  const ranks = { must_have: 3, required: 2, preferred: 1 };
+  const other = result.requirements
     .filter(
-      (requirement): requirement is RequirementResult & {
-        type: "skill" | "experience" | "responsibility";
-      } =>
-        (requirement.type === "skill" ||
-          (requirement.type === "experience" &&
-            requirement.requirementText.startsWith("Experiencia en cargos similares a:")) ||
-          requirement.type === "responsibility") &&
-        requirement.matchType !== "exact" &&
-        requirement.matchType !== "canonical_alias" &&
-        requirement.matchType !== "taxonomy_related" &&
-        requirement.matchType !== "semantic" &&
-        !(
-          requirement.type === "skill" &&
-          transferable.has(normalizeText(requirement.requirementText))
-        )
+      (r) =>
+        (r.type === "responsibility" ||
+          (r.type === "experience" &&
+            r.requirementText.startsWith("Experiencia en cargos similares a:"))) &&
+        !["exact", "canonical_alias", "taxonomy_related", "semantic"].includes(r.matchType)
     )
-    .sort((a, b) => importanceRank(b.importance) - importanceRank(a.importance))
-    .slice(0, MAX_REQUIREMENTS)
-    .map((requirement) => ({
-      requirement_type: requirement.type,
-      requirement_text: requirement.requirementText,
-      current_status: requirement.status,
-      current_score: requirement.matchScore,
-    }));
+    .sort((a, b) => ranks[b.importance] - ranks[a.importance])
+    .slice(0, BATCH_SIZE);
+  const work = candidate.experience.flatMap((e) => [
+    ...e.responsibilities,
+    ...e.achievements,
+    ...e.skills,
+  ]);
+  const roles = Array.from(new Set([...candidate.experience.map((e) => e.title), ...work])).slice(0, 60);
+  if (other.length && roles.length) {
+    batches.push({
+      requirements: other.map((r, i) => ({
+        id: String(i),
+        requirement_type: r.type as "experience" | "responsibility",
+        requirement_text: r.requirementText,
+      })),
+      role_evidence: roles,
+      responsibility_evidence: Array.from(new Set(work)).slice(0, 60),
+    });
+  }
+  return batches;
+}
 
-  const candidateEvidence = collectCandidateEvidence(candidate).slice(0, MAX_EVIDENCE_ITEMS);
-  const roleEvidence = uniqueEvidence(
-    candidate.experience.flatMap((experience) => [
-      experience.title,
-      ...experience.responsibilities,
-      ...experience.achievements,
-      ...experience.skills,
-    ])
-  ).slice(0, MAX_EVIDENCE_ITEMS);
-  const responsibilityEvidence = uniqueEvidence(
-    candidate.experience.flatMap((experience) => [
-      ...experience.responsibilities,
-      ...experience.achievements,
-      ...experience.skills,
-    ])
-  ).slice(0, MAX_EVIDENCE_ITEMS);
-  if (requirements.length === 0 || candidateEvidence.length === 0) return null;
-
+export function unknownSkill(req: ReviewRequirement): SemanticAdjudication {
   return {
-    requirements,
-    candidate_evidence: candidateEvidence,
-    role_evidence: roleEvidence,
-    responsibility_evidence: responsibilityEvidence,
+    type: "skill",
+    skillKey: req.id,
+    requirementText: req.requirement_text,
+    status: "unknown",
+    matchScore: 0,
+    candidateEvidence: "",
+    candidateValue: "",
+    confidence: 0,
+    reason: "",
   };
 }
 
-/** Acepta únicamente citas literales y requisitos que realmente se solicitaron. */
-export function validateSemanticAdjudications(
-  request: SemanticAdjudicationRequest,
-  response: MatchAdjudicationResponse
+function compactSpaces(text: string) {
+  return text.replace(/\s+/g, " ").trim();
+}
+
+export function validateReviewBatch(
+  batch: ReviewBatch,
+  response: MatchAdjudicationResponse,
+  original: string
 ): SemanticAdjudication[] {
-  const requested = new Set(
-    request.requirements.map((item) => key(item.requirement_type, item.requirement_text))
-  );
-  const seen = new Set<string>();
-  const valid: SemanticAdjudication[] = [];
-
-  for (const item of response.adjudications) {
-    const itemKey = key(item.requirement_type, item.requirement_text);
-    if (!requested.has(itemKey) || seen.has(itemKey)) continue;
-    seen.add(itemKey);
-
-    if (item.decision === "unknown") continue;
-    if (item.confidence < MIN_CONFIDENCE || item.confidence > 1) continue;
-
-    const quote = normalizeText(item.evidence_quote);
-    if (quote.length < 4) continue;
-    const allowedEvidence =
-      item.requirement_type === "responsibility"
-        ? request.responsibility_evidence
-        : item.requirement_type === "experience"
-          ? request.role_evidence
-          : request.candidate_evidence;
-    const evidence = allowedEvidence.map((source) => normalizeText(source)).filter(Boolean);
-    const quoteExists = evidence.some(
-      (source) => source.includes(quote) || (source.length >= 8 && quote.includes(source))
-    );
-    if (!quoteExists) continue;
-
-    valid.push({
-      type: item.requirement_type,
-      requirementText: item.requirement_text,
-      status: item.decision === "demonstrated" ? "matched" : "partial",
-      matchScore: item.decision === "demonstrated" ? 0.95 : 0.65,
-      candidateEvidence: item.evidence_quote,
-      candidateValue: item.candidate_value || item.evidence_quote,
-      confidence: Math.max(0, Math.min(1, item.confidence)),
+  const originalText = compactSpaces(original);
+  // Un lote incompleto se reintenta. Una omisión del proveedor no es una decisión.
+  if (response.adjudications.length !== batch.requirements.length) throw new Error("Incomplete review");
+  const byId = new Map(response.adjudications.map((item) => [item.requirement_id, item]));
+  const accepted: SemanticAdjudication[] = [];
+  for (const req of batch.requirements) {
+    const item = byId.get(req.id);
+    if (!item) throw new Error("Missing requirement");
+    if (item.decision === "unknown" || item.confidence < MIN_CONFIDENCE || item.confidence > 1) continue;
+    const quote = compactSpaces(item.evidence_quote);
+    if (!quote || quote.length > 1000 || quote.includes(REDACTED)) continue;
+    if (quote.length < 8 && quote.toLowerCase() !== req.requirement_text.toLowerCase()) continue;
+    const sources =
+      req.requirement_type === "skill"
+        ? [batch.cv_excerpt ?? ""]
+        : req.requirement_type === "experience"
+          ? batch.role_evidence
+          : batch.responsibility_evidence;
+    const escaped = quote.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const literal = new RegExp(`(?<![\\p{L}\\p{N}])${escaped}(?![\\p{L}\\p{N}])`, "u");
+    if (!sources?.some((source) => literal.test(compactSpaces(source)))) continue;
+    if (req.requirement_type === "skill" && !literal.test(originalText)) continue;
+    const matched = item.decision === "demonstrated";
+    accepted.push({
+      type: req.requirement_type,
+      skillKey: req.requirement_type === "skill" ? req.id : undefined,
+      requirementText: req.requirement_text,
+      status: matched ? "matched" : "partial",
+      matchScore: matched ? 0.95 : 0.65,
+      candidateEvidence: quote,
+      candidateValue: quote,
+      confidence: item.confidence,
       reason: item.reason,
     });
   }
-
-  return valid;
+  return accepted;
 }
 
-function collectCandidateEvidence(candidate: CandidateEvidence): string[] {
-  const values = [
-    ...candidate.skills.flatMap((skill) => [skill.rawName, skill.canonicalName, skill.evidence]),
-    ...candidate.experience.flatMap((experience) => [
-      experience.title,
-      ...experience.responsibilities,
-      ...experience.achievements,
-      ...experience.skills,
-    ]),
-    ...candidate.narrative,
-    ...candidate.education.flatMap((education) => [education.degree, education.field ?? ""]),
-    ...candidate.certifications,
-    ...candidate.languages.flatMap((language) => [language.language, language.level ?? ""]),
-  ];
-
-  return uniqueEvidence(values);
-}
-
-function uniqueEvidence(values: string[]): string[] {
-  const unique = new Map<string, string>();
-  for (const value of values) {
-    const text = value?.trim();
-    const normalized = normalizeText(text ?? "");
-    if (normalized.length < 2 || unique.has(normalized)) continue;
-    unique.set(normalized, text as string);
+/** Un fragmento sin evidencia nunca borra la cita encontrada en otra página. */
+export function mergeReviews(previous: SemanticAdjudication[], current: SemanticAdjudication[]) {
+  const key = (item: SemanticAdjudication) =>
+    item.skillKey ?? JSON.stringify([item.type, item.requirementText]);
+  const best = new Map(previous.map((item) => [key(item), item]));
+  for (const item of current) {
+    const old = best.get(key(item));
+    if (
+      !old ||
+      item.matchScore > old.matchScore ||
+      (item.matchScore === old.matchScore && item.confidence > old.confidence)
+    )
+      best.set(key(item), item);
   }
-  return Array.from(unique.values());
+  return Array.from(best.values());
 }
 
-function key(type: string, requirement: string): string {
-  return `${type}:${normalizeText(requirement)}`;
-}
-
-function importanceRank(value: RequirementResult["importance"]): number {
-  return value === "must_have" ? 3 : value === "required" ? 2 : 1;
+export function reviewedSkill(
+  skill: JobSkillRequirement,
+  reviews: SemanticAdjudication[]
+): RequirementResult | undefined {
+  if (!reviews.length) return undefined;
+  const key = skillReviewKey(skill);
+  const review = reviews.find((item) => item.skillKey === key);
+  if (!review) return undefined;
+  return {
+    skill,
+    type: "skill",
+    requirementText: skill.rawName,
+    importance: skill.importance,
+    status: review.status,
+    matchType: review.status === "unknown" ? "unknown" : "semantic",
+    matchScore: review.matchScore,
+    candidateEvidence: review.candidateEvidence,
+    candidateValue: review.candidateValue || null,
+    confidence: review.confidence,
+  };
 }

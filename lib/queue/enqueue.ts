@@ -1,3 +1,4 @@
+import type { SemanticAdjudication } from "@/lib/matching/types";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 /**
@@ -18,7 +19,18 @@ export type RunType =
 
 export type EntityType = "job_document" | "candidate_document" | "job_candidate";
 
+export interface MatchReviewProgress {
+  inputHash: string;
+  nextBatch: number;
+  decisions: SemanticAdjudication[];
+  incomplete: boolean;
+  tokensIn: number;
+  tokensOut: number;
+  costUsd: number;
+}
+
 export interface AIRun {
+  match_review_progress?: MatchReviewProgress | null;
   id: string;
   run_type: RunType;
   entity_type: EntityType;

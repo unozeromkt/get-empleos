@@ -23,6 +23,7 @@ export function toJobRequirements(profile: JobProfile): JobRequirements {
       category: s.category,
       importance: s.importance,
       minimumYears: s.minimum_years,
+      proficiency: s.proficiency,
     })),
 
     responsibilities: profile.responsibilities.map((r) => r.text),

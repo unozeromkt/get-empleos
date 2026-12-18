@@ -49,7 +49,7 @@ export function calculateMatch(
     technical_skills: scoreSkills(coreSkills, candidate, semanticAdjudications),
     experience: scoreExperience(job, candidate, config.experience_weights, semanticAdjudications),
     education_certifications: scoreCredentials(job, candidate),
-    transferable_skills: scoreTransferable(job, candidate),
+    transferable_skills: scoreTransferable(job, candidate, semanticAdjudications),
     languages: scoreLanguages(job, candidate),
     preferred_skills: scoreSkills(preferredSkills, candidate, semanticAdjudications),
     location: scoreLocation(job, candidate),
@@ -286,7 +286,7 @@ function buildExplanation(
   // Los `unknown` se presentan como preguntas, no como carencias (§8)
   const questionsForRecruiter = unknown
     .slice(0, 6)
-    .map((r) => `¿El candidato cumple con "${r.requirementText}"? No aparece en su hoja de vida.`);
+    .map((r) => `¿El candidato cumple con "${r.requirementText}"? La evidencia disponible es insuficiente.`);
 
   if (candidate.isSparse) {
     questionsForRecruiter.unshift(

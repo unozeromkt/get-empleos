@@ -9,6 +9,7 @@ import { handleExtractJobProfile } from "@/lib/queue/handlers/extract-job-profil
 
 export interface HandlerResult {
   ok: boolean;
+  continued?: boolean;
   code?: string;
   message?: string;
   retryable?: boolean;
@@ -113,6 +114,7 @@ export async function dispatchPendingRuns(supabase: SupabaseClient): Promise<Dis
     try {
       const result = await handler(supabase, run);
 
+      if (result.continued) continue;
       if (result.ok) {
         await markRunSucceeded(supabase, run.id, result.metadata);
         summary.succeeded++;

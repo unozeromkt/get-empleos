@@ -6,6 +6,8 @@ import { redirect } from "next/navigation";
 
 import { updateApplicationStatusAction } from "@/lib/actions/applications";
 import { DOCUMENT_LIMITS, extensionForMime, isAllowedMimeType } from "@/lib/ai/config";
+import { MATCH_ADJUDICATION_PROMPT_VERSION } from "@/lib/ai/prompts/match-adjudication";
+import type { Importance, RequirementStatus } from "@/lib/matching/types";
 import { sha256 } from "@/lib/documents/hash";
 import { calculateRequirementsScore } from "@/lib/matching/requirement-score";
 import { dispatchPendingRuns } from "@/lib/queue/dispatch";
@@ -556,8 +558,8 @@ export async function runScreeningWorkerAction(jobId: string) {
 export interface RequirementDetail {
   type: string;
   requirementText: string;
-  importance: string;
-  status: string;
+  importance: Importance;
+  status: RequirementStatus;
   matchType: string;
   matchScore: number;
   candidateValue: string | null;
@@ -588,6 +590,7 @@ export interface CandidateReport {
     };
     scoringVersion: string;
     computedAt: string;
+    skillReview: "legacy" | "applied" | "not_needed" | "fallback" | "disabled";
   } | null;
   requirements: RequirementDetail[];
 }
@@ -626,7 +629,7 @@ export async function getCandidateReportAction(
   const { data: matchRow } = await supabase
     .from("match_results")
     .select(
-      "id, overall_score, band, score_confidence, category_scores, critical_gaps, explanation, scoring_version, computed_at"
+      "id, overall_score, band, score_confidence, category_scores, critical_gaps, explanation, scoring_version, computed_at, semantic_status, semantic_prompt_version"
     )
     .eq("job_candidate_id", jobCandidateId)
     .eq("is_current", true)
@@ -647,8 +650,8 @@ export async function getCandidateReportAction(
     requirements = (reqs ?? []).map((r) => ({
       type: r.requirement_type as string,
       requirementText: r.requirement_text as string,
-      importance: r.importance as string,
-      status: r.status as string,
+      importance: r.importance as Importance,
+      status: r.status as RequirementStatus,
       matchType: r.match_type as string,
       matchScore: Number(r.match_score),
       candidateValue: r.candidate_value as string | null,
@@ -656,11 +659,7 @@ export async function getCandidateReportAction(
       confidence: r.confidence !== null ? Number(r.confidence) : null,
     }));
 
-    const mandatory = requirements.filter((r) => r.importance !== "preferred");
-    requirementsScore =
-      mandatory.length === 0
-        ? null
-        : Math.round((100 * mandatory.reduce((sum, r) => sum + r.matchScore, 0)) / mandatory.length);
+    requirementsScore = calculateRequirementsScore(requirements);
   }
 
   return {
@@ -684,6 +683,8 @@ export async function getCandidateReportAction(
             ? never
             : { summary: string; strengths: string[]; gaps: string[]; questionsForRecruiter: string[] },
           scoringVersion: matchRow.scoring_version as string,
+          skillReview: matchRow.semantic_prompt_version === MATCH_ADJUDICATION_PROMPT_VERSION
+            ? matchRow.semantic_status : "legacy",
           computedAt: matchRow.computed_at as string,
         }
       : null,

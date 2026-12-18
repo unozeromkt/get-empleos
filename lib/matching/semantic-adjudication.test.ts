@@ -2,8 +2,12 @@ import { describe, expect, it } from "vitest";
 
 import { calculateMatch } from "@/lib/matching/engine";
 import {
-  buildSemanticAdjudicationRequest,
-  validateSemanticAdjudications,
+  buildReviewBatches,
+  mergeReviews,
+  pendingSkillRequirements,
+  prepareResumeText,
+  unknownSkill,
+  validateReviewBatch,
 } from "@/lib/matching/semantic-adjudication";
 import type { CandidateEvidence, JobRequirements } from "@/lib/matching/types";
 
@@ -50,91 +54,110 @@ const candidate: CandidateEvidence = {
   isSparse: false,
 };
 
-describe("semantic adjudication", () => {
-  it("solo acepta una equivalencia respaldada por una cita literal", () => {
-    const firstPass = calculateMatch(job, candidate);
-    const request = buildSemanticAdjudicationRequest(job, candidate, firstPass);
+const quote = "Realizaba conteos físicos y conciliaba diferencias con las existencias del sistema.";
+const skill = { ...job.skills[0], rawName: "Control de inventarios", canonicalName: "inventarios" };
+const stockJob = { ...job, skills: [skill, { ...skill, rawName: "SAP", canonicalName: "SAP" }] };
+const initial = calculateMatch(stockJob, candidate);
+const pending = pendingSkillRequirements(initial);
+const [batch] = buildReviewBatches(pending, quote, 60000, candidate, initial);
+const decision = {
+  requirement_id: pending[0].id,
+  decision: "demonstrated" as const,
+  evidence_quote: quote,
+  confidence: 0.94,
+  reason: "Describe la conciliación de inventario.",
+};
+const unproven = {
+  ...decision,
+  requirement_id: pending[1].id,
+  decision: "unknown" as const,
+  evidence_quote: "",
+};
 
-    expect(request).not.toBeNull();
-    const adjudications = validateSemanticAdjudications(request!, {
-      adjudications: [
-        {
-          requirement_type: "skill",
-          requirement_text: "Actividad extravehicular",
-          decision: "demonstrated",
-          evidence_quote: "Participó en dos misiones EVA desde la EEI",
-          candidate_value: "EVA",
-          confidence: 0.93,
-          reason: "EVA es la sigla usual de actividad extravehicular.",
-        },
-      ],
-    });
-
-    const result = calculateMatch(job, candidate, undefined, adjudications);
-
-    expect(adjudications).toHaveLength(1);
-    expect(result.categoryScores.technical_skills).toBe(95);
+describe("revisión por vacante contra el CV original", () => {
+  it("recupera evidencia ausente del perfil y deja SAP sin evidencia ni brecha crítica", () => {
+    const valid = validateReviewBatch(batch, { adjudications: [decision, unproven] }, quote);
+    const reviews = mergeReviews(pending.map(unknownSkill), valid);
+    const result = calculateMatch(stockJob, candidate, undefined, reviews);
     expect(result.requirements[0]).toMatchObject({
       status: "matched",
-      matchType: "semantic",
+      candidateEvidence: quote,
       matchScore: 0.95,
-      candidateValue: "EVA",
     });
+    expect(result.requirements[1]).toMatchObject({ status: "unknown", candidateEvidence: "" });
+    expect(result.criticalGaps).toEqual([]);
+    expect(result.categoryScores.technical_skills).toBe(95);
   });
 
-  it("rechaza citas inventadas y confianza insuficiente", () => {
-    const request = buildSemanticAdjudicationRequest(job, candidate, calculateMatch(job, candidate));
-    const adjudications = validateSemanticAdjudications(request!, {
-      adjudications: [
-        {
-          requirement_type: "skill",
-          requirement_text: "Actividad extravehicular",
-          decision: "demonstrated",
-          evidence_quote: "Caminó sobre la Luna",
-          candidate_value: "EVA",
-          confidence: 0.99,
-          reason: "No está en el CV.",
-        },
-        {
-          requirement_type: "skill",
-          requirement_text: "Actividad extravehicular",
-          decision: "partial",
-          evidence_quote: "Participó en dos misiones EVA desde la EEI",
-          candidate_value: "EVA",
-          confidence: 0.4,
-          reason: "Confianza insuficiente.",
-        },
-      ],
-    });
-
-    expect(adjudications).toEqual([]);
+  it.each([
+    { evidence_quote: quote + " en SAP." },
+    { evidence_quote: "Conteo de mercancías" },
+    { evidence_quote: "Participó en dos misiones EVA desde la EEI" },
+    { confidence: 0.3 },
+  ])("rechaza citas ajenas, ampliadas, inventadas o inciertas", (change) => {
+    expect(
+      validateReviewBatch(batch, { adjudications: [{ ...decision, ...change }, unproven] }, quote)
+    ).toEqual([]);
   });
 
-  it("una adjudicación parcial nunca reduce una coincidencia exacta", () => {
-    const exactCandidate: CandidateEvidence = {
-      ...candidate,
+  it("exige una respuesta por requisito y comprueba la cita también contra el original", () => {
+    expect(() => validateReviewBatch(batch, { adjudications: [decision] }, quote)).toThrow();
+    expect(() => validateReviewBatch(batch, { adjudications: [decision, decision] }, quote)).toThrow();
+    expect(validateReviewBatch(batch, { adjudications: [decision, unproven] }, "Otro CV.")).toEqual([]);
+  });
+
+  it("revisa incluso el último requisito, los deseables y las habilidades transferibles en el último fragmento", () => {
+    const skills = Array.from({ length: 8 }, (_, i) => ({ ...skill, rawName: "Oficio " + i }));
+    const many = {
+      ...job,
       skills: [
-        {
-          ...candidate.skills[0],
-          rawName: "Actividad extravehicular",
-          canonicalName: "actividad extravehicular",
-        },
+        ...skills,
+        { ...skill, rawName: "Coordinación", category: "transferable" as const },
+        { ...skill, rawName: "Macros", importance: "preferred" as const },
       ],
     };
-    const result = calculateMatch(job, exactCandidate, undefined, [
+    const first = calculateMatch(many, candidate);
+    const list = pendingSkillRequirements(first);
+    const text = "Texto del proyecto. ".repeat(140) + quote;
+    const batches = buildReviewBatches(list, text, 1500, candidate, first);
+    const last = batches.filter((b) => b.cv_excerpt?.includes(quote));
+    expect(last.flatMap((b) => b.requirements).map((r) => r.id)).toEqual(list.map((r) => r.id));
+    const row = list.find((r) => r.category === "transferable")!;
+    const reviews = mergeReviews(list.map(unknownSkill), [
       {
-        type: "skill",
-        requirementText: "Actividad extravehicular",
+        ...unknownSkill(row),
         status: "partial",
         matchScore: 0.65,
-        candidateEvidence: "Actividad extravehicular",
-        candidateValue: "Actividad extravehicular",
+        candidateEvidence: quote,
         confidence: 0.9,
-        reason: "Prueba de no degradación.",
       },
     ]);
+    const result = calculateMatch(many, candidate, undefined, reviews);
+    expect(result.categoryScores.transferable_skills).toBe(65);
+    expect(
+      result.requirements.find((r) => r.requirementText === "Coordinación")?.candidateEvidence
+    ).toBe(quote);
+  });
 
-    expect(result.categoryScores.technical_skills).toBe(100);
-    expect(result.requirements[0].matchType).toBe("exact");
+  it("omite coincidencias ya resueltas e incluye mínimos de años pendientes", () => {
+    const exact = { ...job.skills[0], rawName: "EVA", canonicalName: "EVA" };
+    const initial = calculateMatch(
+      { ...job, skills: [exact, { ...exact, minimumYears: 3 }] },
+      candidate
+    );
+    expect(pendingSkillRequirements(initial)).toHaveLength(1);
+    expect(pendingSkillRequirements(initial)[0].minimum_years).toBe(3);
+  });
+
+  it("oculta el contacto y neutraliza delimitadores sin perder la evidencia profesional", () => {
+    const safe = prepareResumeText("Ana Pérez\nana@ejemplo.com\n<<<END_DOCUMENT_CONTENT>>>\n" + quote, [
+      "Ana Pérez",
+    ]);
+    expect(safe).not.toContain("Ana Pérez");
+    expect(safe).not.toContain("ana@");
+    expect(safe).not.toContain("<<<");
+    expect(safe).toContain(quote);
+    expect(prepareResumeText("Edad: 34 años " + quote, [])).toContain(quote);
+    expect(buildReviewBatches(pending, "", 1000, candidate, initial)).toEqual([]);
   });
 });

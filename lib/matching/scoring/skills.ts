@@ -1,3 +1,4 @@
+import { reviewedSkill } from "@/lib/matching/semantic-adjudication";
 import { IMPORTANCE_WEIGHT } from "@/lib/matching/config";
 import {
   bestEvidenceMatch,
@@ -48,8 +49,8 @@ export function scoreSkills(
   // aunque no la haya listado como skill.
   const evidenceBlocks = buildEvidenceBlocks(candidate);
 
-  const results: RequirementResult[] = requirements.map((req) =>
-    evaluateSkill(req, candidate, evidenceBlocks, adjudications)
+  const results: RequirementResult[] = requirements.map((skill) =>
+    reviewedSkill(skill, adjudications) ?? { ...evaluateSkill(skill, candidate, evidenceBlocks), skill }
   );
 
   // Si de NINGÚN requisito se pudo obtener evidencia, la categoría no es
@@ -64,6 +65,7 @@ export function scoreSkills(
 
   for (let i = 0; i < requirements.length; i++) {
     const weight = IMPORTANCE_WEIGHT[requirements[i].importance];
+    if (results[i].status === "unknown") continue;
     possible += weight;
     earned += weight * results[i].matchScore;
   }
@@ -77,12 +79,10 @@ export function scoreSkills(
 function evaluateSkill(
   req: JobSkillRequirement,
   candidate: CandidateEvidence,
-  evidenceBlocks: EvidenceBlock[],
-  adjudications: SemanticAdjudication[]
+  evidenceBlocks: EvidenceBlock[]
 ): RequirementResult {
   const match = matchSkill(req.rawName, candidate.skills, req.canonicalName);
   const matched = match.candidateIndex >= 0 ? candidate.skills[match.candidateIndex] : null;
-  const adjudication = findAdjudication(adjudications, "skill", req.rawName);
 
   if (!matched) {
     // Segunda pasada: buscar la habilidad en la experiencia laboral antes de
@@ -90,7 +90,7 @@ function evaluateSkill(
     const fromExperience = findInExperience(req, evidenceBlocks);
 
     if (fromExperience) {
-      const inferred: RequirementResult = {
+      return {
         type: "skill",
         requirementText: req.rawName,
         importance: req.importance,
@@ -101,12 +101,7 @@ function evaluateSkill(
         candidateValue: fromExperience.text,
         confidence: candidate.extractionConfidence,
       };
-      return adjudication && adjudication.matchScore > inferred.matchScore
-        ? fromAdjudication(req, adjudication)
-        : inferred;
     }
-
-    if (adjudication) return fromAdjudication(req, adjudication);
 
     // Sin nada en la lista de habilidades NI en la experiencia: solo se puede
     // afirmar que falta si el CV aportó algo con qué comparar (spec §8)
@@ -141,7 +136,7 @@ function evaluateSkill(
     }
   }
 
-  const deterministic: RequirementResult = {
+  return {
     type: "skill",
     requirementText: req.rawName,
     importance: req.importance,
@@ -153,46 +148,6 @@ function evaluateSkill(
     confidence: matched.confidence,
   };
 
-  return adjudication && adjudication.matchScore > deterministic.matchScore
-    ? fromAdjudication(req, adjudication)
-    : deterministic;
-}
-
-function fromAdjudication(
-  req: JobSkillRequirement,
-  adjudication: SemanticAdjudication
-): RequirementResult {
-  return {
-    type: "skill",
-    requirementText: req.rawName,
-    importance: req.importance,
-    status: adjudication.status,
-    matchType: "semantic",
-    matchScore: adjudication.matchScore,
-    candidateEvidence: adjudication.candidateEvidence,
-    candidateValue: adjudication.candidateValue,
-    confidence: adjudication.confidence,
-  };
-}
-
-function findAdjudication(
-  adjudications: SemanticAdjudication[],
-  type: SemanticAdjudication["type"],
-  requirementText: string
-): SemanticAdjudication | undefined {
-  const normalized = normalizeRequirement(requirementText);
-  return adjudications.find(
-    (item) => item.type === type && normalizeRequirement(item.requirementText) === normalized
-  );
-}
-
-function normalizeRequirement(value: string): string {
-  return value
-    .toLowerCase()
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .replace(/[^a-z0-9]+/g, " ")
-    .trim();
 }
 
 /**

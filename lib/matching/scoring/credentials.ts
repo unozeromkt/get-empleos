@@ -1,3 +1,4 @@
+import { reviewedSkill } from "@/lib/matching/semantic-adjudication";
 import { IMPORTANCE_WEIGHT } from "@/lib/matching/config";
 import { bestEvidenceMatch, buildEvidenceBlocks } from "@/lib/matching/evidence";
 import { conceptMatch, normalizeText, textSimilarity } from "@/lib/matching/normalize/skill-normalizer";
@@ -7,6 +8,7 @@ import type {
   CategoryOutcome,
   JobRequirements,
   RequirementResult,
+  SemanticAdjudication,
 } from "@/lib/matching/types";
 
 /** Jerarquía de niveles educativos. Un grado superior cumple uno inferior. */
@@ -238,7 +240,8 @@ export function scoreLanguages(
  */
 export function scoreTransferable(
   job: JobRequirements,
-  candidate: CandidateEvidence
+  candidate: CandidateEvidence,
+  reviews: SemanticAdjudication[] = []
 ): CategoryOutcome {
   const required = job.skills.filter((s) => s.category === "transferable");
   if (required.length === 0) return { score: null, requirements: [] };
@@ -258,6 +261,16 @@ export function scoreTransferable(
 
   for (const requirement of required) {
     const weight = IMPORTANCE_WEIGHT[requirement.importance];
+
+    const review = reviewedSkill(requirement, reviews);
+    if (review) {
+      results.push(review);
+      if (review.status !== "unknown") {
+        possible += weight;
+        earned += weight * review.matchScore;
+      }
+      continue;
+    }
 
     const variants = [requirement.canonicalName, requirement.rawName].filter((v) => !!v?.trim());
 
@@ -328,8 +341,9 @@ export function scoreTransferable(
         ? "matched"
         : "partial";
 
-    results.push(
-      makeResult(
+    results.push({
+      skill: requirement,
+      ...makeResult(
         "skill",
         requirement.rawName,
         requirement.importance,
@@ -338,8 +352,8 @@ export function scoreTransferable(
         hasEvidence ? evidence : "",
         hasEvidence ? value : null,
         hasEvidence ? best.confidence || candidate.extractionConfidence : 0
-      )
-    );
+      ),
+    });
 
     if (hasEvidence) {
       possible += weight;

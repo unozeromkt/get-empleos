@@ -89,6 +89,7 @@ export type RequirementType =
 export type Importance = "must_have" | "required" | "preferred";
 
 export interface RequirementResult {
+  skill?: JobSkillRequirement;
   type: RequirementType;
   requirementText: string;
   importance: Importance;
@@ -105,9 +106,10 @@ export interface RequirementResult {
 
 /** Decisión semántica limitada: siempre respaldada por una cita del CV. */
 export interface SemanticAdjudication {
+  skillKey?: string;
   type: "skill" | "experience" | "responsibility";
   requirementText: string;
-  status: "matched" | "partial";
+  status: "matched" | "partial" | "unknown";
   matchScore: number;
   candidateEvidence: string;
   candidateValue: string;
@@ -156,6 +158,7 @@ export interface MatchResult {
  */
 
 export interface JobSkillRequirement {
+  proficiency?: string | null;
   rawName: string;
   canonicalName: string;
   category: "technical" | "tool" | "domain" | "transferable" | "language" | "other";

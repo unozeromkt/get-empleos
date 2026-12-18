@@ -36,14 +36,14 @@ const STATUS_LABEL: Record<string, string> = {
   matched: "Cumple",
   partial: "Cumple parcialmente",
   not_found: "No cumple",
-  unknown: "Sin evidencia en el CV",
+  unknown: "Sin evidencia suficiente",
 };
 
 const STATUS_STYLE: Record<string, string> = {
-  matched: "bg-brand-green/10 text-brand-green",
-  partial: "bg-brand-yellow/10 text-brand-yellow",
+  matched: "bg-brand-green/10 text-emerald-800",
+  partial: "bg-brand-yellow/10 text-amber-800",
   not_found: "bg-red-50 text-red-600",
-  unknown: "bg-gray-100 text-gray-500",
+  unknown: "bg-gray-100 text-gray-700",
 };
 
 const IMPORTANCE_LABEL: Record<string, string> = {
@@ -129,13 +129,26 @@ export function CandidateReportView({ report }: { report: CandidateReport }) {
             <h2 className="font-display font-semibold text-brand-navy px-5 pt-5 pb-3">
               Cumplimiento de requisitos
             </h2>
+            {report.match.skillReview === "legacy" && (
+              <p className="px-5 pb-3 text-sm text-gray-600">
+                Informe anterior a la revisión por habilidad. Usa «Recalcular» en la lista de candidatos para actualizarlo.
+              </p>
+            )}
+            {report.match.skillReview === "fallback" && (
+              <p className="px-5 pb-3 text-sm text-gray-600">
+                Revisión incompleta. Comprueba que el CV tenga texto disponible y usa «Recalcular» para reintentar.
+              </p>
+            )}
+            {report.match.skillReview === "disabled" && (
+              <p className="px-5 pb-3 text-sm text-gray-600">La revisión de habilidades con IA está desactivada.</p>
+            )}
             <div className="divide-y divide-gray-100">
               {report.requirements.map((req, i) => (
                 <div key={i} className="px-5 py-3">
-                  <div className="flex items-start justify-between gap-3">
-                    <div>
-                      <p className="text-sm font-medium text-brand-navy">{req.requirementText}</p>
-                      <p className="text-xs text-gray-400 mt-0.5">
+                  <div className="flex flex-col items-start gap-1.5 sm:flex-row sm:justify-between sm:gap-3">
+                    <div className="min-w-0 max-w-full">
+                      <p className="break-words text-sm font-medium text-brand-navy">{req.requirementText}</p>
+                      <p className="text-xs text-gray-600 mt-0.5">
                         {IMPORTANCE_LABEL[req.importance] ?? req.importance}
                       </p>
                     </div>
@@ -146,14 +159,18 @@ export function CandidateReportView({ report }: { report: CandidateReport }) {
                     </span>
                   </div>
                   {req.candidateEvidence && (
-                    <p className="text-xs text-gray-600 mt-1.5 italic border-l-2 border-gray-200 pl-2">
-                      &ldquo;{req.candidateEvidence}&rdquo;
-                    </p>
-                  )}
-                  {req.status === "unknown" && (
-                    <p className="text-xs text-gray-400 mt-1.5">
-                      La hoja de vida no menciona este punto. No se interpreta como incumplimiento.
-                    </p>
+                    report.match?.skillReview !== "legacy" && req.type === "skill" && req.matchType === "semantic" ? (
+                      <figure className="mt-2 border-l-2 border-brand-blue/40 pl-3">
+                        <figcaption className="text-xs font-medium text-gray-600">Cita del CV original</figcaption>
+                        <blockquote className="mt-1 break-words text-sm text-gray-700">
+                          «{req.candidateEvidence}»
+                        </blockquote>
+                      </figure>
+                    ) : (
+                      <p className="mt-1.5 break-words border-l-2 border-gray-200 pl-2 text-xs italic text-gray-600">
+                        {req.candidateEvidence}
+                      </p>
+                    )
                   )}
                 </div>
               ))}
