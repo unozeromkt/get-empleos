@@ -27,7 +27,7 @@ import {
 import type { TalentQuery } from "@/lib/ai/schemas/talent-query";
 import type { RequirementResult } from "@/lib/matching/types";
 import { queryToChips, removeChip, type QueryChip } from "@/lib/search/query-adapter";
-import type { TalentSearchRow } from "@/lib/search/talent-search";
+import type { RelatedProfile, TalentSearchRow } from "@/lib/search/talent-search";
 import { BAND_LABEL, ConfidenceLabel, ScoreBadge } from "@/components/shared/ScoreBadge";
 
 /**
@@ -457,6 +457,28 @@ function Results({
         ))}
       </div>
 
+      {/* Afines por significado: sin puntaje, solo para revisar */}
+      {outcome.related.length > 0 && (
+        <div className="bg-white rounded-2xl border border-dashed border-brand-purple/30 p-5 space-y-3">
+          <div>
+            <h3 className="text-sm font-semibold text-brand-navy inline-flex items-center gap-1.5">
+              <Sparkles className="w-4 h-4 text-brand-purple" />
+              {outcome.related.length}{" "}
+              {outcome.related.length === 1 ? "perfil afín" : "perfiles afines"} por significado
+            </h3>
+            <p className="text-xs text-gray-400 mt-0.5">
+              Sin puntaje: su hoja de vida describe un oficio cercano con otras palabras, pero no
+              cumple ningún criterio de forma literal. Vale la pena revisarlos.
+            </p>
+          </div>
+          <div className="space-y-2">
+            {outcome.related.map((profile) => (
+              <RelatedCard key={profile.profileVersionId} profile={profile} jobs={jobs} />
+            ))}
+          </div>
+        </div>
+      )}
+
       {/* Relajación de criterios: aritmética sobre lo ya calculado */}
       {outcome.relaxations.length > 0 && (
         <div className="bg-brand-light rounded-2xl p-4 space-y-2">
@@ -527,14 +549,14 @@ const STATUS_STYLE: Record<string, { icon: string; className: string; label: str
   not_found: { icon: "✗", className: "text-red-500", label: "No encontrado" },
 };
 
-function ResultCard({ row, jobs }: { row: TalentSearchRow; jobs: JobOption[] }) {
-  const [open, setOpen] = useState(false);
+/** Ver CV y añadir a vacante: lo comparten resultados y perfiles afines. */
+function useCandidateActions(profileVersionId: string, documentId: string | null) {
   const [adding, setAdding] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
 
   const openCv = async () => {
-    if (!row.documentId) return;
-    const result = await getCvUrlAction(row.documentId);
+    if (!documentId) return;
+    const result = await getCvUrlAction(documentId);
     if (result.url) window.open(result.url, "_blank", "noopener");
     else setMessage(result.error ?? null);
   };
@@ -542,10 +564,20 @@ function ResultCard({ row, jobs }: { row: TalentSearchRow; jobs: JobOption[] }) 
   const addToJob = async (jobId: string) => {
     if (!jobId) return;
     setAdding(true);
-    const result = await addToJobAction(row.profileVersionId, jobId);
+    const result = await addToJobAction(profileVersionId, jobId);
     setAdding(false);
     setMessage(result.error ?? "Añadido a la oferta. El match real se está calculando.");
   };
+
+  return { adding, message, openCv, addToJob };
+}
+
+function ResultCard({ row, jobs }: { row: TalentSearchRow; jobs: JobOption[] }) {
+  const [open, setOpen] = useState(false);
+  const { adding, message, openCv, addToJob } = useCandidateActions(
+    row.profileVersionId,
+    row.documentId
+  );
 
   return (
     <div className="bg-white rounded-2xl border border-gray-100 p-5 hover:shadow-md transition-shadow">
@@ -660,6 +692,92 @@ function ResultCard({ row, jobs }: { row: TalentSearchRow; jobs: JobOption[] }) 
           )}
         </div>
       )}
+    </div>
+  );
+}
+
+// ─── Perfil afín ──────────────────────────────────────────────────────────────
+
+function RelatedCard({ profile, jobs }: { profile: RelatedProfile; jobs: JobOption[] }) {
+  const { adding, message, openCv, addToJob } = useCandidateActions(
+    profile.profileVersionId,
+    profile.documentId
+  );
+
+  return (
+    <div className="rounded-xl bg-brand-light/60 px-4 py-3">
+      <div className="flex items-start justify-between gap-4">
+        <div className="min-w-0">
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="text-sm font-semibold text-brand-navy truncate">
+              {profile.displayName}
+            </span>
+            <span
+              className="text-xs px-2 py-0.5 rounded-full bg-brand-purple/10 text-brand-purple"
+              title="Similitud de significado entre la búsqueda y la hoja de vida"
+            >
+              Afinidad {Math.round(profile.similarity * 100)}%
+            </span>
+          </div>
+          <p className="text-xs text-gray-500 mt-0.5">
+            {[
+              profile.headline,
+              profile.city,
+              profile.totalYears !== null ? `${profile.totalYears} años` : null,
+            ]
+              .filter(Boolean)
+              .join(" · ")}
+          </p>
+          {(profile.email || profile.phone) && (
+            <p className="text-xs text-gray-400 mt-1 flex flex-wrap gap-3">
+              {profile.email && (
+                <span className="inline-flex items-center gap-1">
+                  <Mail className="w-3 h-3" />
+                  {profile.email}
+                </span>
+              )}
+              {profile.phone && (
+                <span className="inline-flex items-center gap-1">
+                  <Phone className="w-3 h-3" />
+                  {profile.phone}
+                </span>
+              )}
+            </p>
+          )}
+        </div>
+
+        <div className="flex flex-col items-end gap-2 shrink-0">
+          {profile.documentId && (
+            <button
+              type="button"
+              onClick={openCv}
+              className="text-xs text-brand-blue hover:underline inline-flex items-center gap-1.5"
+            >
+              <FileText className="w-3.5 h-3.5" />
+              Ver CV
+            </button>
+          )}
+          {jobs.length > 0 && (
+            <label className="text-xs text-gray-500 inline-flex items-center gap-1.5">
+              {adding ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Plus className="w-3.5 h-3.5" />}
+              <select
+                defaultValue=""
+                disabled={adding}
+                onChange={(e) => addToJob(e.target.value)}
+                className="text-xs border border-gray-200 rounded-lg px-2 py-1 max-w-[180px] focus:outline-none focus:ring-2 focus:ring-brand-blue/30"
+              >
+                <option value="">Añadir a vacante…</option>
+                {jobs.map((job) => (
+                  <option key={job.id} value={job.id}>
+                    {job.title}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+        </div>
+      </div>
+      {message && <p className="text-xs text-brand-blue mt-2">{message}</p>}
     </div>
   );
 }

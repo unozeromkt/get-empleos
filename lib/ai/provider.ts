@@ -105,3 +105,18 @@ export interface AISemanticMatchProvider {
   readonly name: string;
   adjudicateMatch(payload: unknown): Promise<AIExtractionResult<MatchAdjudicationResponse>>;
 }
+
+/** Resultado de vectorizar textos para la búsqueda por significado. */
+export interface AIEmbeddingResult {
+  /** Un vector por texto, en el mismo orden de entrada. */
+  vectors: number[][];
+  model: string;
+  tokensIn: number | null;
+  costUsd: number | null;
+}
+
+/** Embeddings para el recall semántico de la búsqueda de talento. */
+export interface AIEmbeddingProvider {
+  readonly name: string;
+  embedTexts(texts: string[]): Promise<AIEmbeddingResult>;
+}

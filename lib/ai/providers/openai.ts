@@ -6,6 +6,8 @@ import { aiConfig, EXTRACTOR_VERSION } from "@/lib/ai/config";
 import {
   AIExtractionError,
   type AIProfileExtractionProvider,
+  type AIEmbeddingProvider,
+  type AIEmbeddingResult,
   type AIExtractionResult,
   type AIJobImprovementProvider,
   type AISemanticMatchProvider,
@@ -68,7 +70,16 @@ const PRICING_PER_MTOK: Record<string, { input: number; output: number }> = {
   // En la práctica cuesta bastante más que su precio por token sugiere
   // (ver docs/AI_SCREENING_IMPLEMENTATION_PLAN.md §13, incidente 2026-08-11).
   "gpt-5-mini": { input: 0.25, output: 2.0 },
+  // Embeddings: solo se factura la entrada
+  "text-embedding-3-small": { input: 0.02, output: 0 },
+  "text-embedding-3-large": { input: 0.13, output: 0 },
 };
+
+/**
+ * Un lote de embeddings tarda 1-2 s; si tarda más, algo va mal y es preferible
+ * cortar pronto: el worker comparte la invocación con la extracción de CV.
+ */
+const EMBEDDING_TIMEOUT_MS = 15_000;
 
 function estimateCostUsd(model: string, tokensIn: number, tokensOut: number): number | null {
   const price = PRICING_PER_MTOK[model];
@@ -223,11 +234,48 @@ async function extractStructured<T>(
   }
 }
 
+async function embedTexts(texts: string[]): Promise<AIEmbeddingResult> {
+  if (!aiConfig.enabled) {
+    throw new AIExtractionError("AI_DISABLED", "El módulo de IA está deshabilitado.", false);
+  }
+
+  const model = aiConfig.embeddingModel;
+  if (texts.length === 0) return { vectors: [], model, tokensIn: 0, costUsd: 0 };
+
+  try {
+    const response = await getClient().embeddings.create(
+      { model, input: texts, encoding_format: "float" },
+      { timeout: EMBEDDING_TIMEOUT_MS }
+    );
+
+    // La API devuelve `index` por elemento: no se confía en el orden
+    const vectors: number[][] = new Array(texts.length);
+    for (const item of response.data) vectors[item.index] = item.embedding;
+
+    if (vectors.some((v) => !Array.isArray(v) || v.length === 0)) {
+      throw new AIExtractionError("EMPTY_RESPONSE", "Faltan vectores en la respuesta.", true);
+    }
+
+    const tokensIn = response.usage?.prompt_tokens ?? null;
+    return {
+      vectors,
+      model,
+      tokensIn,
+      costUsd: tokensIn !== null ? estimateCostUsd(model, tokensIn, 0) : null,
+    };
+  } catch (err) {
+    throw toExtractionError(err);
+  }
+}
+
 export const openAIProvider: AIProfileExtractionProvider &
   AITalentQueryProvider &
   AIJobImprovementProvider &
-  AISemanticMatchProvider = {
+  AISemanticMatchProvider &
+  AIEmbeddingProvider = {
   name: "openai",
+
+  embedTexts,
 
   async extractJobProfile(
     wrappedDocument: string,

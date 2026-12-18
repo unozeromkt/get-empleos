@@ -100,4 +100,14 @@ export const TALENT_SEARCH_LIMITS = {
   maxUnprocessedHits: 20,
   /** Longitud máxima de la consulta que se envía al modelo. */
   maxQueryChars: 500,
+  /**
+   * Similitud coseno mínima para mostrar como "perfil afín" a quien no cumple
+   * ningún criterio literal. Con text-embedding-3-small, textos del mismo
+   * oficio suelen quedar por encima de 0,5 y oficios distintos por debajo de 0,35.
+   */
+  relatedMinSimilarity: num("TALENT_SEARCH_RELATED_MIN_SIMILARITY", 0.45),
+  /** Máximo de perfiles afines que se muestran. */
+  maxRelated: 10,
+  /** Hojas de vida vectorizadas por invocación del worker. */
+  embeddingBatchSize: num("TALENT_SEARCH_EMBEDDING_BATCH", 32),
 } as const;

@@ -9,12 +9,18 @@ import { calculateMatch } from "@/lib/matching/engine";
 import type { RequirementResult, ScoringConfiguration } from "@/lib/matching/types";
 import { normalizeTerm } from "@/lib/search/normalize";
 import { queryToRecallParams, queryToRequirements } from "@/lib/search/query-adapter";
+import { embeddingModel, getQueryEmbedding } from "@/lib/search/semantic";
 
 /**
  * Búsqueda de talento — módulo 04.
  *
  * Tres pasos: recall en SQL → scoring con el motor determinístico → orden.
  * El LLM ya hizo su parte antes (interpretar la frase) y no participa aquí.
+ *
+ * El recall es híbrido: coincidencia de palabras + cercanía de significado
+ * (embeddings). La similitud NUNCA entra al puntaje: solo decide quién llega al
+ * motor y rescata, en una sección aparte, a quien describe el mismo oficio con
+ * otras palabras.
  *
  * Referencia: docs/BUSQUEDA_LENGUAJE_NATURAL.md §6
  */
@@ -31,6 +37,8 @@ export interface TalentSearchRow {
   headline: string | null;
   totalYears: number | null;
   source: "candidate" | "admin_upload";
+  /** Similitud coseno con la consulta, 0-1. null si el CV aún no se vectorizó. */
+  similarity: number | null;
 
   score: number;
   band: string;
@@ -46,6 +54,24 @@ export interface UnprocessedHit {
   candidateId: string | null;
   filename: string;
   snippet: string;
+}
+
+/**
+ * Perfil que no cumple ningún criterio literal pero describe un oficio cercano
+ * por significado. Sin puntaje: el motor no lo valida, solo se sugiere revisar.
+ */
+export interface RelatedProfile {
+  profileVersionId: string;
+  candidateId: string | null;
+  documentId: string | null;
+  displayName: string;
+  email: string | null;
+  phone: string | null;
+  city: string | null;
+  headline: string | null;
+  totalYears: number | null;
+  source: "candidate" | "admin_upload";
+  similarity: number;
 }
 
 export interface RelaxationSuggestion {
@@ -67,6 +93,10 @@ export interface TalentSearchOutcome {
   evaluated: number;
   /** Puntuados que no cumplen ni un solo criterio. Se cuentan, no se ocultan. */
   discarded: number;
+  /** Descartados por el motor pero cercanos por significado. */
+  related: RelatedProfile[];
+  /** true si el recall usó la señal semántica. */
+  semantic: boolean;
   relaxations: RelaxationSuggestion[];
   unprocessed: UnprocessedHit[];
   coverage: SearchCoverage;
@@ -89,28 +119,51 @@ export async function runTalentSearch(
   supabase: SupabaseClient,
   query: TalentQuery
 ): Promise<TalentSearchOutcome> {
-  const coverage = await readCoverage(supabase);
   const recallParams = queryToRecallParams(query);
+  const [coverage, queryEmbedding] = await Promise.all([
+    readCoverage(supabase),
+    getQueryEmbedding(supabase, query),
+  ]);
 
   const { data: recalled, error: recallError } = await supabase.rpc("talent_search_recall", {
     p_terms: recallParams.terms,
     p_city: recallParams.city,
     p_min_years: recallParams.minYears,
     p_limit: TALENT_SEARCH_LIMITS.recallLimit,
+    p_query_embedding: queryEmbedding,
+    p_embedding_model: queryEmbedding ? embeddingModel() : null,
   });
 
   if (recallError) {
     throw new Error(`Fallo el recall de búsqueda: ${recallError.message}`);
   }
 
-  const versionIds = ((recalled ?? []) as Array<{ profile_version_id: string }>).map(
-    (r) => r.profile_version_id
+  const recalledRows = (recalled ?? []) as Array<{
+    profile_version_id: string;
+    semantic_similarity: number | string | null;
+  }>;
+  const versionIds = recalledRows.map((r) => r.profile_version_id);
+  const similarityById = new Map<string, number | null>(
+    recalledRows.map((r) => [
+      r.profile_version_id,
+      r.semantic_similarity === null ? null : Number(r.semantic_similarity),
+    ])
   );
+  const semantic = queryEmbedding !== null;
 
   const unprocessed = await findUnprocessedHits(supabase, recallParams.terms);
 
   if (versionIds.length === 0) {
-    return { results: [], evaluated: 0, discarded: 0, relaxations: [], unprocessed, coverage };
+    return {
+      results: [],
+      evaluated: 0,
+      discarded: 0,
+      related: [],
+      semantic,
+      relaxations: [],
+      unprocessed,
+      coverage,
+    };
   }
 
   const [{ data: versions }, { data: indexRows }] = await Promise.all([
@@ -134,6 +187,7 @@ export async function runTalentSearch(
   const requirements = queryToRequirements(query);
 
   const scored: TalentSearchRow[] = [];
+  const relatedCandidates: RelatedProfile[] = [];
   const allRequirementSets: RequirementResult[][] = [];
   let discarded = 0;
 
@@ -156,26 +210,23 @@ export async function runTalentSearch(
       (r) => r.status === "matched" || r.status === "partial"
     );
 
+    const index = indexById.get(version.id as string);
+    const similarity = similarityById.get(version.id as string) ?? null;
+
     if (!hasAnyMatch) {
-      discarded++;
+      // Describe el mismo oficio con otras palabras: se sugiere revisar, sin
+      // puntaje, porque el motor no encontró evidencia literal de ningún criterio
+      if (similarity !== null && similarity >= TALENT_SEARCH_LIMITS.relatedMinSimilarity) {
+        relatedCandidates.push({ ...displayFields(version.id as string, index), similarity });
+      } else {
+        discarded++;
+      }
       continue;
     }
 
-    const index = indexById.get(version.id as string);
-
     scored.push({
-      profileVersionId: version.id as string,
-      candidateId: index?.candidate_id ?? null,
-      documentId: index?.document_id ?? null,
-      displayName: index?.display_name?.trim() || "Sin nombre en el CV",
-      email: index?.email ?? null,
-      phone: index?.phone ?? null,
-      city: index?.city ?? null,
-      headline: index?.headline ?? null,
-      totalYears: index?.total_years === null || index?.total_years === undefined
-        ? null
-        : Number(index.total_years),
-      source: index?.source ?? "admin_upload",
+      ...displayFields(version.id as string, index),
+      similarity,
       score: match.overallScore,
       band: match.band,
       confidence: match.scoreConfidence,
@@ -185,15 +236,48 @@ export async function runTalentSearch(
     });
   }
 
-  scored.sort((a, b) => b.score - a.score || b.confidence - a.confidence);
+  // La similitud solo desempata: el puntaje del motor manda siempre
+  scored.sort(
+    (a, b) =>
+      b.score - a.score || b.confidence - a.confidence || (b.similarity ?? 0) - (a.similarity ?? 0)
+  );
+
+  relatedCandidates.sort((a, b) => b.similarity - a.similarity);
+  const related = relatedCandidates.slice(0, TALENT_SEARCH_LIMITS.maxRelated);
+  // Los afines que no caben en la lista vuelven a contarse como descartados
+  discarded += relatedCandidates.length - related.length;
 
   return {
     results: scored.slice(0, TALENT_SEARCH_LIMITS.maxResults),
     evaluated: allRequirementSets.length,
     discarded,
+    related,
+    semantic,
     relaxations: suggestRelaxations(allRequirementSets),
     unprocessed,
     coverage,
+  };
+}
+
+/** Datos para mostrar y contactar. Nunca entran al motor (spec §29). */
+function displayFields(
+  profileVersionId: string,
+  index: SearchIndexRow | undefined
+): Omit<RelatedProfile, "similarity"> {
+  return {
+    profileVersionId,
+    candidateId: index?.candidate_id ?? null,
+    documentId: index?.document_id ?? null,
+    displayName: index?.display_name?.trim() || "Sin nombre en el CV",
+    email: index?.email ?? null,
+    phone: index?.phone ?? null,
+    city: index?.city ?? null,
+    headline: index?.headline ?? null,
+    totalYears:
+      index?.total_years === null || index?.total_years === undefined
+        ? null
+        : Number(index.total_years),
+    source: index?.source ?? "admin_upload",
   };
 }
 

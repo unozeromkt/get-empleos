@@ -2,7 +2,8 @@ import { NextResponse, type NextRequest } from "next/server";
 
 import { aiConfig } from "@/lib/ai/config";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { dispatchPendingRuns } from "@/lib/queue/dispatch";
+import { dispatchPendingRuns, isOverDailyBudget } from "@/lib/queue/dispatch";
+import { embedPendingProfiles } from "@/lib/search/semantic";
 
 /**
  * Worker de la cola de IA.
@@ -15,6 +16,13 @@ import { dispatchPendingRuns } from "@/lib/queue/dispatch";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
+
+/**
+ * Los embeddings solo se calculan si queda margen en la invocación: una
+ * extracción de CV puede consumir hasta 50 s y el lote tarda 1-2 s (con un
+ * timeout de 15 s). Sin margen, quedan para el minuto siguiente.
+ */
+const EMBEDDING_SWEEP_DEADLINE_MS = 35_000;
 
 function isAuthorized(request: NextRequest): boolean {
   const secret = process.env.CRON_SECRET;
@@ -35,10 +43,18 @@ async function runWorker(request: NextRequest) {
     return NextResponse.json({ skipped: true, reason: "AI_DISABLED" });
   }
 
+  const startedAt = Date.now();
   const supabase = createAdminClient();
   const summary = await dispatchPendingRuns(supabase);
 
-  return NextResponse.json(summary);
+  // Vectoriza hojas de vida nuevas o actualizadas para la búsqueda por
+  // significado. Va después de la cola para no competir con la extracción.
+  let embeddings = null;
+  if (Date.now() - startedAt < EMBEDDING_SWEEP_DEADLINE_MS && !(await isOverDailyBudget(supabase))) {
+    embeddings = await embedPendingProfiles(supabase);
+  }
+
+  return NextResponse.json({ ...summary, embeddings });
 }
 
 export async function POST(request: NextRequest) {

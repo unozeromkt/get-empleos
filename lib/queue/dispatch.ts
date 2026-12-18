@@ -52,7 +52,7 @@ export interface DispatchSummary {
  * Comprueba el tope de gasto diario antes de procesar.
  * Sin esto, un bucle de reintentos puede vaciar la cuenta sin que nadie se entere.
  */
-async function isOverDailyBudget(supabase: SupabaseClient): Promise<boolean> {
+export async function isOverDailyBudget(supabase: SupabaseClient): Promise<boolean> {
   const since = new Date();
   since.setUTCHours(0, 0, 0, 0);
 

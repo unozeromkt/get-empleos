@@ -1,5 +1,6 @@
 import { aiConfig } from "@/lib/ai/config";
 import type {
+  AIEmbeddingProvider,
   AIJobImprovementProvider,
   AIProfileExtractionProvider,
   AISemanticMatchProvider,
@@ -17,7 +18,8 @@ import { openAIProvider } from "@/lib/ai/providers/openai";
 type CompleteAIProvider = AIProfileExtractionProvider &
   AITalentQueryProvider &
   AIJobImprovementProvider &
-  AISemanticMatchProvider;
+  AISemanticMatchProvider &
+  AIEmbeddingProvider;
 
 const PROVIDERS: Record<string, CompleteAIProvider> = {
   openai: openAIProvider,
@@ -55,6 +57,12 @@ export function getJobImprovementProvider(): AIJobImprovementProvider {
 }
 
 export function getSemanticMatchProvider(): AISemanticMatchProvider {
+  const provider = PROVIDERS[aiConfig.provider];
+  if (!provider) throw new Error(`Proveedor de IA desconocido: "${aiConfig.provider}".`);
+  return provider;
+}
+
+export function getEmbeddingProvider(): AIEmbeddingProvider {
   const provider = PROVIDERS[aiConfig.provider];
   if (!provider) throw new Error(`Proveedor de IA desconocido: "${aiConfig.provider}".`);
   return provider;
