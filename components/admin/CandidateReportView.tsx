@@ -5,6 +5,7 @@ import { Printer } from "lucide-react";
 import { BAND_LABEL } from "@/components/shared/ScoreBadge";
 import type { CandidateReport } from "@/lib/actions/ai-screening";
 import { formatDate } from "@/lib/utils/date";
+import { isReviewedWithoutEvidence } from "@/lib/matching/review-status";
 
 const CATEGORY_LABEL: Record<string, string> = {
   technical_skills: "Habilidades técnicas",
@@ -36,7 +37,7 @@ const STATUS_LABEL: Record<string, string> = {
   matched: "Cumple",
   partial: "Cumple parcialmente",
   not_found: "No cumple",
-  unknown: "Sin evidencia suficiente",
+  unknown: "No verificable en el CV",
 };
 
 const STATUS_STYLE: Record<string, string> = {
@@ -155,9 +156,21 @@ export function CandidateReportView({ report }: { report: CandidateReport }) {
                     <span
                       className={`shrink-0 text-xs font-medium px-2.5 py-1 rounded-full ${STATUS_STYLE[req.status] ?? STATUS_STYLE.unknown}`}
                     >
-                      {STATUS_LABEL[req.status] ?? req.status}
+                      {isReviewedWithoutEvidence(req)
+                        ? "Sin evidencia suficiente"
+                        : (STATUS_LABEL[req.status] ?? req.status)}
                     </span>
                   </div>
+                  {isReviewedWithoutEvidence(req) && (
+                    <p className="mt-1.5 text-xs text-gray-600">
+                      La IA revisó el CV original y no encontró respaldo. Cuenta como no cumplido.
+                    </p>
+                  )}
+                  {req.status === "unknown" && (
+                    <p className="mt-1.5 text-xs text-gray-600">
+                      El CV no permite comprobarlo. No se interpreta como incumplimiento.
+                    </p>
+                  )}
                   {req.candidateEvidence && (
                     report.match?.skillReview !== "legacy" && req.type === "skill" && req.matchType === "semantic" ? (
                       <figure className="mt-2 border-l-2 border-brand-blue/40 pl-3">

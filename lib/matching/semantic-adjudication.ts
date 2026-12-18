@@ -206,24 +206,44 @@ export function mergeReviews(previous: SemanticAdjudication[], current: Semantic
   return Array.from(best.values());
 }
 
-export function reviewedSkill(
+/**
+ * La revisión del CV solo puede mejorar el resultado determinístico.
+ *
+ * - Una cita validada con mejor cobertura reemplaza al resultado de reglas.
+ * - Si la IA revisó el CV y no encontró respaldo, el resultado de reglas se
+ *   conserva: un `not_found` sigue contando como 0 (y como brecha si es
+ *   indispensable). Solo se marca con matchType "unknown" para que el informe
+ *   muestre «Sin evidencia suficiente».
+ * - Una evidencia parcial encontrada por reglas nunca se descarta.
+ */
+export function applySkillReview(
+  deterministic: RequirementResult,
   skill: JobSkillRequirement,
   reviews: SemanticAdjudication[]
-): RequirementResult | undefined {
-  if (!reviews.length) return undefined;
+): RequirementResult {
+  const base = { ...deterministic, skill };
+  if (!reviews.length) return base;
   const key = skillReviewKey(skill);
   const review = reviews.find((item) => item.skillKey === key);
-  if (!review) return undefined;
-  return {
-    skill,
-    type: "skill",
-    requirementText: skill.rawName,
-    importance: skill.importance,
-    status: review.status,
-    matchType: review.status === "unknown" ? "unknown" : "semantic",
-    matchScore: review.matchScore,
-    candidateEvidence: review.candidateEvidence,
-    candidateValue: review.candidateValue || null,
-    confidence: review.confidence,
-  };
+  if (!review) return base;
+
+  if (review.status !== "unknown" && review.matchScore > deterministic.matchScore) {
+    return {
+      skill,
+      type: "skill",
+      requirementText: skill.rawName,
+      importance: skill.importance,
+      status: review.status,
+      matchType: "semantic",
+      matchScore: review.matchScore,
+      candidateEvidence: review.candidateEvidence,
+      candidateValue: review.candidateValue || null,
+      confidence: review.confidence,
+    };
+  }
+
+  if (review.status === "unknown" && deterministic.status === "not_found") {
+    return { ...base, matchType: "unknown" };
+  }
+  return base;
 }

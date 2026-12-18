@@ -1,4 +1,4 @@
-import { reviewedSkill } from "@/lib/matching/semantic-adjudication";
+import { applySkillReview } from "@/lib/matching/semantic-adjudication";
 import { IMPORTANCE_WEIGHT } from "@/lib/matching/config";
 import {
   bestEvidenceMatch,
@@ -50,7 +50,7 @@ export function scoreSkills(
   const evidenceBlocks = buildEvidenceBlocks(candidate);
 
   const results: RequirementResult[] = requirements.map((skill) =>
-    reviewedSkill(skill, adjudications) ?? { ...evaluateSkill(skill, candidate, evidenceBlocks), skill }
+    applySkillReview(evaluateSkill(skill, candidate, evidenceBlocks), skill, adjudications)
   );
 
   // Si de NINGÚN requisito se pudo obtener evidencia, la categoría no es

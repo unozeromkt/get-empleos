@@ -232,7 +232,13 @@ export async function handleCalculateMatch(supabase: SupabaseClient, run: AIRun)
       : batches.length
         ? "applied"
         : "not_needed";
-  const semanticAdjudications = mergeReviews(pending.map(unknownSkill), progress.decisions);
+  // Solo una revisión completa permite afirmar «Sin evidencia suficiente».
+  // Si la IA está desactivada o falló, se conservan las citas validadas que sí
+  // llegaron y el resto queda exactamente como lo dejó el motor de reglas.
+  const semanticAdjudications =
+    semanticStatus === "applied"
+      ? mergeReviews(pending.map(unknownSkill), progress.decisions)
+      : progress.decisions;
   result = calculateMatch(requirements, evidence, config, semanticAdjudications);
   const inputHash =
     semanticStatus === "fallback"

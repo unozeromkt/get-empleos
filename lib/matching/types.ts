@@ -8,7 +8,8 @@
  * nunca participa en el cálculo.
  */
 
-export const SCORING_VERSION = "v5";
+// v6: la revisión del CV con IA solo puede mejorar el resultado de reglas.
+export const SCORING_VERSION = "v6";
 
 /**
  * Las categorías ponderadas de la spec §12.1, más `location`.

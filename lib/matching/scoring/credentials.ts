@@ -1,4 +1,4 @@
-import { reviewedSkill } from "@/lib/matching/semantic-adjudication";
+import { applySkillReview } from "@/lib/matching/semantic-adjudication";
 import { IMPORTANCE_WEIGHT } from "@/lib/matching/config";
 import { bestEvidenceMatch, buildEvidenceBlocks } from "@/lib/matching/evidence";
 import { conceptMatch, normalizeText, textSimilarity } from "@/lib/matching/normalize/skill-normalizer";
@@ -262,16 +262,6 @@ export function scoreTransferable(
   for (const requirement of required) {
     const weight = IMPORTANCE_WEIGHT[requirement.importance];
 
-    const review = reviewedSkill(requirement, reviews);
-    if (review) {
-      results.push(review);
-      if (review.status !== "unknown") {
-        possible += weight;
-        earned += weight * review.matchScore;
-      }
-      continue;
-    }
-
     const variants = [requirement.canonicalName, requirement.rawName].filter((v) => !!v?.trim());
 
     const best = { score: 0, evidence: "", value: null as string | null, confidence: 0 };
@@ -341,23 +331,23 @@ export function scoreTransferable(
         ? "matched"
         : "partial";
 
-    results.push({
-      skill: requirement,
-      ...makeResult(
-        "skill",
-        requirement.rawName,
-        requirement.importance,
-        status,
-        hasEvidence ? score : 0,
-        hasEvidence ? evidence : "",
-        hasEvidence ? value : null,
-        hasEvidence ? best.confidence || candidate.extractionConfidence : 0
-      ),
-    });
+    const deterministic = makeResult(
+      "skill",
+      requirement.rawName,
+      requirement.importance,
+      status,
+      hasEvidence ? score : 0,
+      hasEvidence ? evidence : "",
+      hasEvidence ? value : null,
+      hasEvidence ? best.confidence || candidate.extractionConfidence : 0
+    );
+    // La revisión del CV solo puede mejorar lo que encontraron las reglas.
+    const final = applySkillReview(deterministic, requirement, reviews);
+    results.push(final);
 
-    if (hasEvidence) {
+    if (final.status !== "unknown") {
       possible += weight;
-      earned += weight * score;
+      earned += weight * final.matchScore;
     }
   }
 
