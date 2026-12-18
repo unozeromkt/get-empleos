@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { JobStatusBadge } from "@/components/jobs/JobStatusBadge";
 import { AdminJobReviewActions } from "@/components/admin/AdminJobReviewActions";
 import { JobRowActions } from "@/components/admin/JobRowActions";
+import { CopyJobLinkButton } from "@/components/admin/CopyJobLinkButton";
 import { JobsSearchBar } from "@/components/admin/JobsSearchBar";
 import { createClient } from "@/lib/supabase/server";
 import { formatSalaryRange } from "@/lib/utils/salary";
@@ -270,6 +271,8 @@ export default async function AdminJobsPage({ searchParams }: Props) {
                         <AdminJobReviewActions jobId={job.id} />
                       ) : (
                         <div className="flex items-center gap-1.5 justify-end">
+                          {/* Solo las ofertas activas son visibles en el portal público */}
+                          {job.status === "active" && <CopyJobLinkButton slug={job.slug} />}
                           {job.status !== "archived" && (
                             <>
                               <Link
