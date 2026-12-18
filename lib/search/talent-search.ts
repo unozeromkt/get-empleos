@@ -150,6 +150,9 @@ export async function runTalentSearch(
     ])
   );
   const semantic = queryEmbedding !== null;
+  const relatedThreshold = relatedSimilarityThreshold(
+    Array.from(similarityById.values()).filter((v): v is number => v !== null)
+  );
 
   const unprocessed = await findUnprocessedHits(supabase, recallParams.terms);
 
@@ -216,7 +219,7 @@ export async function runTalentSearch(
     if (!hasAnyMatch) {
       // Describe el mismo oficio con otras palabras: se sugiere revisar, sin
       // puntaje, porque el motor no encontró evidencia literal de ningún criterio
-      if (similarity !== null && similarity >= TALENT_SEARCH_LIMITS.relatedMinSimilarity) {
+      if (similarity !== null && similarity >= relatedThreshold) {
         relatedCandidates.push({ ...displayFields(version.id as string, index), similarity });
       } else {
         discarded++;
@@ -257,6 +260,22 @@ export async function runTalentSearch(
     unprocessed,
     coverage,
   };
+}
+
+/**
+ * Umbral de "perfil afín" relativo a la propia búsqueda: la similitud de fondo
+ * varía mucho según la consulta, así que un perfil afín tiene que destacar
+ * sobre la mediana de la base, no superar un número fijo.
+ */
+export function relatedSimilarityThreshold(similarities: number[]): number {
+  const floor = TALENT_SEARCH_LIMITS.relatedMinSimilarity;
+  if (similarities.length === 0) return floor;
+
+  const sorted = [...similarities].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  const median = sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+
+  return Math.max(floor, median + TALENT_SEARCH_LIMITS.relatedMarginOverMedian);
 }
 
 /** Datos para mostrar y contactar. Nunca entran al motor (spec §29). */

@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 
 import type { RequirementResult } from "@/lib/matching/types";
-import { buildSnippet, suggestRelaxations } from "@/lib/search/talent-search";
+import {
+  buildSnippet,
+  relatedSimilarityThreshold,
+  suggestRelaxations,
+} from "@/lib/search/talent-search";
 
 function requirement(overrides: Partial<RequirementResult> = {}): RequirementResult {
   return {
@@ -76,5 +80,20 @@ describe("buildSnippet", () => {
   it("devuelve el principio del texto si ningún término aparece", () => {
     const snippet = buildSnippet("Perfil profesional sin coincidencias", ["excel"]);
     expect(snippet).toContain("Perfil profesional");
+  });
+});
+
+describe("relatedSimilarityThreshold", () => {
+  it("exige destacar sobre la mediana de la búsqueda", () => {
+    // Base con similitud de fondo alta: el piso no basta
+    expect(relatedSimilarityThreshold([0.36, 0.41, 0.42, 0.44, 0.48])).toBeCloseTo(0.52);
+  });
+
+  it("nunca baja del piso aunque la base sea muy distinta", () => {
+    expect(relatedSimilarityThreshold([0.1, 0.12, 0.15])).toBeCloseTo(0.35);
+  });
+
+  it("sin vectores usa el piso", () => {
+    expect(relatedSimilarityThreshold([])).toBe(0.35);
   });
 });

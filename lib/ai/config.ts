@@ -101,11 +101,16 @@ export const TALENT_SEARCH_LIMITS = {
   /** Longitud máxima de la consulta que se envía al modelo. */
   maxQueryChars: 500,
   /**
-   * Similitud coseno mínima para mostrar como "perfil afín" a quien no cumple
-   * ningún criterio literal. Con text-embedding-3-small, textos del mismo
-   * oficio suelen quedar por encima de 0,5 y oficios distintos por debajo de 0,35.
+   * Un "perfil afín" (no cumple ningún criterio literal) debe DESTACAR sobre el
+   * resto de la base para esa misma búsqueda. Un umbral fijo no sirve: medido
+   * en producción el 2026-12-18 con 28 CV, la similitud mediana fue 0,27 para
+   * "bodeguero" y 0,42 para "desarrollador" — con 0,45 fijo, perfiles de
+   * transporte y marketing salían como afines a un desarrollador.
+   *
+   * Regla: similitud ≥ mediana de la búsqueda + margen, y nunca bajo el piso.
    */
-  relatedMinSimilarity: num("TALENT_SEARCH_RELATED_MIN_SIMILARITY", 0.45),
+  relatedMinSimilarity: num("TALENT_SEARCH_RELATED_MIN_SIMILARITY", 0.35),
+  relatedMarginOverMedian: num("TALENT_SEARCH_RELATED_MARGIN", 0.1),
   /** Máximo de perfiles afines que se muestran. */
   maxRelated: 10,
   /** Hojas de vida vectorizadas por invocación del worker. */
